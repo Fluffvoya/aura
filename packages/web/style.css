@@ -106,3 +106,7 @@ pre { max-height:230px;overflow:auto;font-size:.78rem }
 form>.row:last-child { position:sticky;bottom:0;background:var(--bg);padding-block:8px;z-index:2 }
 @media(max-width:345px){nav{flex-wrap:wrap}nav button{flex-basis:33%}.grid small{font-size:.65rem}.period h2{font-size:1rem}}
 @media(min-resolution:1dppx){.grid button{min-height:48px}}
+.assistant textarea,.excerpt { width:100%;color:var(--ink);background:var(--bg);font:inherit;white-space:pre-wrap;border:0;border-radius:12px;padding:12px;max-height:18rem;overflow:auto }
+.assistant summary { cursor:pointer;color:var(--brand);padding:10px 0 }
+nav { flex-wrap:wrap }
+nav button { white-space:nowrap }

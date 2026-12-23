@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 
 import { fields as clean } from '../../core/components/calendar.ts'
 import { eveningPlans, propose } from '../../core/components/dialogue.ts'
+import { afternoon, blocks } from '../../core/components/planning.ts'
+import type { Action } from '../contracts/assistant.ts'
+const AssistantPage = lazy(async()=>({default:(await import('./assistant.tsx')).AssistantPage}))
 import { Board } from './board.tsx'
 import { lazy, Suspense } from 'react'
 const Tools = lazy(async () => ({default:(await import('./tools.tsx')).Tools}))
@@ -15,12 +18,12 @@ const labels = { pending: '提醒待登记', accepted: '模拟提醒已登记', 
 const errors: Record<string, string> = {
   conflict:'回收站已有相同来源的日程，请先恢复。',detached:'请先选择无法匹配的例外如何处理。',invalid:'请检查各项输入。',denied:'日历不可写，或会话已锁定。',range:'日期或文件超出可处理范围。',
   rule:'请检查重复次数、日期和星期。',backup:'备份校验失败，原数据未变。',
-  stale: '日程或权限已变化，或预览已过期。请核对后重新预览。',
+  stale: '数据或权限已变化，或预览已过期。请核对后重新预览。',
   time: '结束时间须晚于开始时间，请检查日期和时间。',
   title: '请填写日程标题。', zone: '请检查设备时区。'
 }
 
-const routes = { today: '今天', calendar: '日历', reminders: '提醒', chat:'对话', records: '记录', tools:'管理' }
+const routes = { today: '今天', assistant:'助理', calendar: '日历', reminders: '提醒', chat:'对话', records: '记录', tools:'管理' }
 type Route = keyof typeof routes
 
 export function Calendar({ profile, switchTo, bridge }: {
@@ -123,6 +126,27 @@ export function Calendar({ profile, switchTo, bridge }: {
     return () => { window.removeEventListener('focus', reload); clearInterval(timer); changes.close() }
   }, [bridge])
 
+  useEffect(()=>{
+    const due = data?.assistant.watches.find(w=>w.enabled && w.next<=Date.now())
+    if (due) check(due.id,true)
+  },[data?.assistant])
+
+  function check(id:string,scheduled=false) {
+    void bridge.check(id,scheduled).then(async changed=>{ if (changed) setData(await bridge.read()) })
+      .catch(()=>warn('检查中断，请刷新后重试。'))
+  }
+  function assist(action:Action,done?:()=>void) {
+    if (!data) return
+    void perform(async()=>{
+      await bridge.assist(action,data.assistant.version)
+      done?.()
+      const channel = new BroadcastChannel('aura-'+profile)
+      channel.postMessage('assistant')
+      channel.close()
+      setData(await bridge.read())
+      notify('助理已更新')
+    })
+  }
   function reset() {
     writes.current++
     mark('')
@@ -220,10 +244,19 @@ export function Calendar({ profile, switchTo, bridge }: {
       <button key={key} aria-current={route === key ? 'page' : undefined} onClick={() => go(key)}>{routes[key]}</button>
     )}</nav>}
     {!draft && <div className="feedback"><span role="status">{notice}</span>
-      {data?.undo && <button disabled={busy} onClick={() => manage({type:'undo'})}>撤销上一步</button>}</div>}
+      {data?.undo && <button disabled={busy} onClick={() => manage({type:'undo'})}>撤销日历操作</button>}</div>}
+    {!draft && data && (route==='assistant'||route==='today') && <Suspense fallback={<p>正在读取助理…</p>}>
+      <AssistantPage key={route} today={route==='today'} data={data} assist={assist} check={check} busy={busy}
+        begin={begin} create={create} move={move} open={()=>go('assistant')}/>
+    </Suspense>}
     {!draft && route === 'tools' && data && <Suspense fallback={<p>正在载入管理页…</p>}><Tools key={data.seq} data={data} bridge={bridge} manage={manage}/></Suspense>}
     {!draft && route === 'chat' && data && <section>
       <h2>离线日历对话</h2>
+      <p>关联任务可说“把提交安排到9日下午，留一个小时”。默认使用截止月份，无截止时使用本月。</p>
+      {data.history.filter(r=>data.events.some(e=>e.id===r.id && e.details?.task)).slice(0,3).map(r=>{
+        const item = data.events.find(e=>e.id===r.id)!
+        return <button key={r.operationId} onClick={()=>begin(item)}>回执 #{r.seq} · {item.title} · 当前 {local(item.start)}</button>
+      })}
       <p>试试“明天上午9点改报告一小时”“每周一09:00 例会 共4次”“查找 例会”“取消 例会”。</p>
       <details><summary>下周找两个晚上练车，每次一小时，别连着</summary>
         <div className="pair">{windowHours.map((time,i) => <label key={i}>{i?'晚间结束':'晚间开始'}
@@ -234,6 +267,21 @@ export function Calendar({ profile, switchTo, bridge }: {
         e.preventDefault()
         warn('')
         offer([])
+        const request = text.trim().match(/^把(.+?)安排到(?:(\d{1,2})月)?(\d{1,2})日下午[，,]?留一(?:个)?小时$/)
+        if (request) {
+          const tasks = data.assistant.tasks.filter(t=>!['完成','取消'].includes(t.status)&&t.title.includes(request[1]))
+          if (tasks.length!==1) return warn('请在助理页选择唯一的待办任务。')
+          const task = tasks[0], now = Date.now()
+          const day = (task.due||dayKey(new Date())).slice(0,7)
+          const target = (request[2]?day.slice(0,5)+request[2].padStart(2,'0'):day)+'-'+request[3].padStart(2,'0')
+          const entries = blocks(data,task,now).items.filter(e=>e.end>now)
+          if (entries.length>1) return warn('有多个时间块，请在助理页选择要改期的一项。')
+          const slot = afternoon(data,task,target,60,now,entries[0])
+          if (!slot || dayKey(new Date(slot.start))!==target) return warn('当天下午没有可用的一小时，请核对日期。')
+          if (entries[0]) move(entries[0],slot.start,slot.end)
+          else create(slot)
+          return
+        }
         const ask = text.match(/下周.*?两[个次]?晚上([^，,。]+)/)
         if (ask && windowHours.every(Boolean)) {
           const proposals = eveningPlans(data.events,data.calendars,ask[1],Date.now(),zone,windowHours[0],windowHours[1])
@@ -310,6 +358,10 @@ export function Calendar({ profile, switchTo, bridge }: {
     {!data && <p>正在读取日程…</p>}
     {!draft && data && (route === 'calendar' || route === 'today') &&
       <Board key={route} today={route==='today'} day={day} select={select} data={data} begin={begin} create={create} move={move} manage={manage} highlight={highlight}/>}
+    {draft && fields && data?.assistant.tasks.filter(t=>t.id===fields.details?.task).map(t=>
+      <aside key={t.id}>关联任务 · {t.project} / {t.title}
+        {t.due && dayKey(new Date(fields.end-1))>t.due && ' · 时间块超过任务截止日 '+t.due}
+      </aside>)}
     {draft && fields && <form onSubmit={e => {
       e.preventDefault()
       if (preview) confirm(preview)
@@ -322,7 +374,7 @@ export function Calendar({ profile, switchTo, bridge }: {
           <button type="button" onClick={() => update({...draft,revision:e.revision})}>保留草稿重新核对</button>
         </aside>)}
       <fieldset disabled={busy || !!preview}>
-        {data && <EventFields editor={draft} d={fields} entry={draft.action === 'edit'?data.events.find(e=>e.id===draft.id):undefined}
+        {data && <EventFields tasks={data.assistant.tasks} editor={draft} d={fields} entry={draft.action === 'edit'?data.events.find(e=>e.id===draft.id):undefined}
           calendars={data.calendars} update={update} preview={!!preview}/>}
       </fieldset>
       <p role="status">{saved}</p>
