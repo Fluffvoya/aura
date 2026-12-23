@@ -16,6 +16,7 @@ import './style.css'
 
 const labels = { pending: '提醒待登记', accepted: '模拟提醒已登记', denied: '仅应用内可见', expired: '提醒时间已过', failed: '提醒登记失败', deferred: '等待空余名额', due: '提醒已到时' }
 const errors: Record<string, string> = {
+  cycle:'任务之间存在循环依赖，请调整前置任务。',
   conflict:'回收站已有相同来源的日程，请先恢复。',detached:'请先选择无法匹配的例外如何处理。',invalid:'请检查各项输入。',denied:'日历不可写，或会话已锁定。',range:'日期或文件超出可处理范围。',
   rule:'请检查重复次数、日期和星期。',backup:'备份校验失败，原数据未变。',
   stale: '数据或权限已变化，或预览已过期。请核对后重新预览。',
@@ -132,7 +133,17 @@ export function Calendar({ profile, switchTo, bridge }: {
   },[data?.assistant])
 
   function check(id:string,scheduled=false) {
-    void bridge.check(id,scheduled).then(async changed=>{ if (changed) setData(await bridge.read()) })
+    const run=()=>bridge.check(id,scheduled)
+    const request=navigator.locks
+      ? navigator.locks.request('aura-watch-'+profile+'-'+id, {ifAvailable:true}, lock=>lock?run():Promise.resolve(false))
+      : run()
+    void request.then(async changed=>{
+      if (!changed) return
+      const channel=new BroadcastChannel('aura-'+profile)
+      channel.postMessage('watch')
+      channel.close()
+      setData(await bridge.read())
+    })
       .catch(()=>warn('检查中断，请刷新后重试。'))
   }
   function assist(action:Action,done?:()=>void) {
@@ -245,9 +256,21 @@ export function Calendar({ profile, switchTo, bridge }: {
     )}</nav>}
     {!draft && <div className="feedback"><span role="status">{notice}</span>
       {data?.undo && <button disabled={busy} onClick={() => manage({type:'undo'})}>撤销日历操作</button>}</div>}
+    {!draft && data?.assistant.watches.map(w=>{
+      const change=w.changes[0]
+      if (!w.enabled || !change || w.changes.length<=(w.seen??0) || change.after.date>=change.before.date) return null
+      return <aside role="status" key={w.id}>
+        报名截止提前 · {change.before.date} → {change.after.date}
+        <details><summary>查看依据</summary>{w.url}
+          <p>{local(change.before.at)} · {change.before.quote}</p>
+          <p>{local(change.after.at)} · {change.after.quote}</p>
+        </details>
+        <button disabled={busy} onClick={()=>assist({type:'ack',id:w.id})}>标记已读</button>
+      </aside>
+    })}
     {!draft && data && (route==='assistant'||route==='today') && <Suspense fallback={<p>正在读取助理…</p>}>
       <AssistantPage key={route} today={route==='today'} data={data} assist={assist} check={check} busy={busy}
-        begin={begin} create={create} move={move} open={()=>go('assistant')}/>
+        begin={begin} create={create} move={move} open={()=>go('assistant')} trial={bridge.trial}/>
     </Suspense>}
     {!draft && route === 'tools' && data && <Suspense fallback={<p>正在载入管理页…</p>}><Tools key={data.seq} data={data} bridge={bridge} manage={manage}/></Suspense>}
     {!draft && route === 'chat' && data && <section>
