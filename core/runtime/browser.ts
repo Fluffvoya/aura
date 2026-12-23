@@ -1,0 +1,248 @@
+import type { CalendarBridge, Preview, Profile, Receipt, Snapshot, Recovery, Library } from '../../packages/contracts/calendar.ts'
+import { applyChange, exact, validate } from '../components/calendar.ts'
+
+import { defaultCalendar, expand, DAY, onDate } from '../components/time.ts'
+import { library, pack, unpack, validateLibrary } from './backup.ts'
+import { unlock } from './vault.ts'
+import { reconcileNotifications, schedule } from './notifications.ts'
+
+type Store = Omit<Snapshot, 'history' | 'undo'> & {
+  previous?: Library
+  dismissed?: Record<string,number>
+  snoozed?: Record<string,number>
+  receipts: Record<string, Receipt>
+  registrations: Record<string, number>
+  policy: number
+}
+
+export async function connect(profile: Profile, password: string, setup = false, now = Date.now): Promise<CalendarBridge> {
+  if (profile !== 'A' && profile !== 'B') throw Error('denied')
+  const vault = await unlock<Store>(profile, password, () => ({
+    seq: 0, events: [], calendars:[defaultCalendar()], filters:[], trash:[], deliveries: {}, receipts: {}, registrations: {}, allowed: true, policy: 0, platform: 'Android'
+  }), setup)
+  let closed = false
+  let saving: Promise<void> | undefined
+  async function run<T>(mode: 'readonly' | 'readwrite', work: (state: Store) => T) {
+    if (closed) throw Error('denied')
+    const result = await vault.run(mode, state => {
+      if (closed) throw Error('denied')
+      state.calendars ??= [defaultCalendar()]
+      state.trash ??= []
+      state.filters ??= []
+      return work(state)
+    })
+    if (closed) throw Error('denied')
+    return result
+  }
+  let pending: (Preview & { seq: number; policy: number }) | undefined
+
+  return {
+    close() {
+      closed = true
+      pending = undefined
+      // Drain already queued draft writes only. No new calls can enter this session.
+      if (saving) void saving.then(vault.close, vault.close)
+      else vault.close()
+    },
+    async backup(password) {
+      const data = await run('readonly',library)
+      validateLibrary(data)
+      const payload = await pack(data,profile,password)
+      if (closed) throw Error('denied')
+      return payload
+    },
+    async inspect(payload,password) {
+      if (closed) throw Error('denied')
+      const parsed = await unpack(payload,profile,password)
+      if (closed) throw Error('denied')
+      return parsed
+    },
+    async manage(input,seq) {
+      const command = structuredClone(input)
+      const exchange = command.type === 'import' ? await import('../components/ics.ts') : undefined
+      const restored = command.type === 'backup' ? await unpack(command.payload,profile,command.password) : undefined
+      await run('readwrite', s => {
+        if (s.seq !== seq) throw Error('stale')
+        const previous = library(s)
+        switch (command.type) {
+          case 'calendars': {
+            const ids = new Set(command.calendars.map(c => c.id))
+            const missing = s.calendars.filter(c => !ids.has(c.id))
+            if (missing.length > 1 || (missing.length && !ids.has(command.merge ?? 'main'))) throw Error('invalid')
+            for (const event of [...s.events,...s.trash]) {
+              let moved = false
+              for (const part of [event,...Object.values(event.exceptions ?? {})]) {
+                if (missing.length && part?.details?.calendar === missing[0].id) {
+                  part.details.calendar = command.merge ?? 'main'
+                  moved = true
+                }
+              }
+              if (moved) event.revision++
+            }
+            s.calendars = command.calendars
+            break
+          }
+          case 'filter': s.filters = command.filters; break
+          case 'restore': {
+            if (command.key) {
+              const e = s.events.find(e => e.id === command.id)
+              if (!e?.exceptions || e.exceptions[command.key] !== null) throw Error('stale')
+              delete e.exceptions[command.key]
+              e.revision++
+              break
+            }
+            const event = s.trash.find(e => e.id === command.id)
+            if (!event) throw Error('stale')
+            s.trash = s.trash.filter(e => e.id !== event.id)
+            s.events.push({...event,revision:event.revision+1})
+            break
+          }
+          case 'alarm': {
+            const d = s.deliveries[command.id]
+            if (!d || ![0,5,10,30,60].includes(command.minutes)) throw Error('invalid')
+            if (command.minutes) (s.snoozed ??= {})[command.id] = now()+command.minutes*60000
+            else (s.dismissed ??= {})[command.id] = d.revision
+            break
+          }
+          case 'undo': {
+            if (!s.previous) throw Error('stale')
+            const versions = new Map(s.events.map(e => [e.id,e.revision]))
+            Object.assign(s,s.previous)
+            for (const e of s.events) e.revision = Math.max(e.revision,versions.get(e.id) ?? 0)+1
+            delete s.previous
+            s.snoozed = {}
+            break
+          }
+          case 'import': {
+            if (!s.calendars.some(c => c.id === command.calendar && !c.readOnly && !c.archived)) throw Error('denied')
+            const {changes} = exchange!.importICS(command.text,command.source,command.calendar,s.events)
+            if (!changes.length) return
+            if (changes.some(c => s.trash.some(old => old.uid === c.uid && old.source === c.source))) throw Error('conflict')
+            const ids = new Set(changes.map(e => e.id))
+            s.events = s.events.filter(e => !ids.has(e.id)).concat(changes)
+            break
+          }
+          case 'backup':
+            Object.assign(s,restored)
+            s.policy++
+            s.deliveries = {}
+            s.registrations = {}
+            s.dismissed = {}
+            s.snoozed = {}
+            s.receipts = {}
+            delete s.recovery
+            s.allowed = command.reminders === true && s.allowed
+            break
+          default: throw Error('invalid')
+        }
+        validateLibrary(library(s))
+        if (!['undo','alarm'].includes(command.type)) s.previous = previous
+        if (command.type === 'backup') delete s.previous
+        s.seq++
+        schedule(s,now())
+      })
+    },
+    read: () => run('readonly', ({ seq, events, deliveries, allowed, platform, receipts, recovery,calendars,trash,filters,previous }) =>
+      ({ seq, events, deliveries, allowed,calendars,trash,filters,undo:!!previous, platform: platform ?? 'Android', recovery,
+        history: Object.values(receipts).sort((a,b) => b.seq - a.seq) })),
+    saveDraft(input: Recovery) {
+      if (closed) return Promise.reject(Error('denied'))
+      const copy = structuredClone(input)
+      const task = vault.run('readwrite', s => {
+        exact(copy, ['key', 'change'])
+        if (typeof copy.key !== 'string' || !copy.key || !['create','edit'].includes(copy.change.action)) throw Error('invalid')
+        const d = copy.change.draft
+        if (!d || !Object.hasOwn(d,'reminder')) throw Error('invalid')
+        if (![d.start,d.end].every(value => typeof value === 'number' || value === null)) throw Error('invalid')
+        if (typeof d.title !== 'string' || d.title.length > 120) throw Error('invalid')
+        // Incomplete titles and dates are allowed only in recovery records.
+        validate({ ...copy.change, draft: { ...d, title: 'draft', start: 0, end: 1 } }, s.events,s.calendars ?? [defaultCalendar()],true)
+        s.recovery = copy
+      })
+      saving = task
+      const clear = () => { if (saving === task) saving = undefined }
+      void task.then(clear, clear)
+      return task
+    },
+    discard(key) {
+      return run('readwrite', s => { if (s.recovery?.key === key) delete s.recovery })
+    },
+    platform(value) {
+      return run('readwrite', s => {
+        if (value !== 'Android' && value !== 'iOS') throw Error('invalid')
+        s.platform = value
+        s.policy++
+        s.registrations = {}
+        for (const d of Object.values(s.deliveries)) { d.state = 'pending'; delete d.token }
+      })
+    },
+    resolveNotification(token) {
+      return run('readonly', s => {
+        if (!s.allowed || typeof token !== 'string' || !token) return
+        const found = Object.entries(s.deliveries).find(([,d]) => d.token === token && ['due','accepted'].includes(d.state))
+        if (!found) return
+        const [id,d] = found
+        const e = s.events.find(e => e.id === (d.eventId ?? id) && e.revision === d.revision)
+        if (!e) return
+        const start = d.start ?? e.start
+        return expand([e],start-DAY,start+DAY).find(item => item.start === start) ?? (!e.rule ? e : undefined)
+      })
+    },
+    prepare(input) {
+      const change = structuredClone(input)
+      return run('readonly', state => {
+        const conflicts = validate(change, state.events,state.calendars)
+        const base = change.action === 'create' ? undefined : state.events.find(e => e.id === change.id)
+        const original = base && change.action !== 'create' && change.key && change.scope !== 'all'
+          ? {...base,...(base.exceptions?.[change.key] ?? onDate(base,change.key)),occurrence:change.key} : base
+        const preview = {
+          change, original, conflicts, expires: now() + 300_000,
+          operationId: crypto.randomUUID(), previewId: crypto.randomUUID()
+        }
+        pending = { ...structuredClone(preview), seq: state.seq, policy: state.policy }
+        return preview
+      })
+    },
+    receipt: id => run('readonly', s => Object.hasOwn(s.receipts, id) ? s.receipts[id] : undefined),
+    commit(input, draftKey) {
+      const params = structuredClone(input)
+      return run('readwrite', s => {
+        exact(params, ['operationId', 'previewId'])
+        const { operationId, previewId } = params
+        if (typeof operationId !== 'string' || typeof previewId !== 'string') throw Error('invalid')
+        if (Object.hasOwn(s.receipts, operationId)) {
+          if (s.receipts[operationId].previewId !== previewId) throw Error('invalid')
+          return s.receipts[operationId]
+        }
+        if (!pending || pending.previewId !== previewId || pending.operationId !== operationId ||
+            pending.seq !== s.seq || pending.policy !== s.policy || pending.expires <= now()) throw Error('stale')
+        const { change } = pending
+        validate(change, s.events,s.calendars)
+        s.previous = library(s)
+        const {id,revision} = applyChange(s,change)
+        const original = change.action === 'create' ? id : change.id
+        if (s.recovery && (s.recovery.key === draftKey ||
+            (s.recovery.change.action === 'edit' && s.recovery.change.id === original))) delete s.recovery
+        for (const key of Object.keys(s.snoozed ?? {})) if (key.split(':')[0] === original) delete s.snoozed![key]
+        const affected = () => Object.keys(s.deliveries).some(k => [original,id].includes(k.split(':')[0]))
+        const hadAlarm = affected()
+        schedule(s,now())
+        const effect = hadAlarm || affected() ? 'pending' : 'none'
+        const receipt: Receipt = { ...params, seq: ++s.seq, id, revision, state: 'committed', effect }
+        s.receipts[operationId] = receipt
+        return receipt
+      })
+    },
+    permission(allowed) {
+      return run('readwrite', s => {
+        if (typeof allowed !== 'boolean') throw Error('invalid')
+        if (s.allowed === allowed) return
+        s.allowed = allowed
+        s.policy++
+        if (!allowed) s.registrations = {}
+        for (const d of Object.values(s.deliveries)) { d.state = 'pending'; delete d.token }
+      })
+    },
+    reconcile: () => run('readwrite', s => { schedule(s, now()); reconcileNotifications(s, now()) })
+  }
+}

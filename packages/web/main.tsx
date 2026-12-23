@@ -1,0 +1,343 @@
+import { useEffect, useRef, useState } from 'react'
+
+import { fields as clean } from '../../core/components/calendar.ts'
+import { eveningPlans, propose } from '../../core/components/dialogue.ts'
+import { Board } from './board.tsx'
+import { lazy, Suspense } from 'react'
+const Tools = lazy(async () => ({default:(await import('./tools.tsx')).Tools}))
+import { EventFields } from './editor.tsx'
+import { addDays, dayKey, local } from './util.ts'
+import { instant, expand, DAY } from '../../core/components/time.ts'
+import type { CalendarBridge, Change, Editor, Draft, Management, Entry, Preview, Profile, Snapshot } from '../contracts/calendar.ts'
+import './style.css'
+
+const labels = { pending: '提醒待登记', accepted: '模拟提醒已登记', denied: '仅应用内可见', expired: '提醒时间已过', failed: '提醒登记失败', deferred: '等待空余名额', due: '提醒已到时' }
+const errors: Record<string, string> = {
+  conflict:'回收站已有相同来源的日程，请先恢复。',detached:'请先选择无法匹配的例外如何处理。',invalid:'请检查各项输入。',denied:'日历不可写，或会话已锁定。',range:'日期或文件超出可处理范围。',
+  rule:'请检查重复次数、日期和星期。',backup:'备份校验失败，原数据未变。',
+  stale: '日程或权限已变化，或预览已过期。请核对后重新预览。',
+  time: '结束时间须晚于开始时间，请检查日期和时间。',
+  title: '请填写日程标题。', zone: '请检查设备时区。'
+}
+
+const routes = { today: '今天', calendar: '日历', reminders: '提醒', chat:'对话', records: '记录', tools:'管理' }
+type Route = keyof typeof routes
+
+export function Calendar({ profile, switchTo, bridge }: {
+  profile: Profile; switchTo: (p: Profile) => void; bridge: CalendarBridge
+}) {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const [highlight, focus] = useState('')
+  const [text,say] = useState('')
+  const [plans,offer] = useState<Draft[]>([])
+  const [windowHours,hours] = useState(['18:00','22:00'])
+  const [lastPair,pair] = useState('')
+  const [matches,results] = useState<Entry[]>([])
+  const [route, navigate] = useState<Route>('calendar')
+  const [saved, mark] = useState('')
+  const draftKey = useRef<string>(crypto.randomUUID())
+  const writes = useRef(0)
+  function go(to: Route) {
+    configure(false)
+    notify('')
+    warn('')
+    focus('')
+    navigate(to)
+    if (to === 'today') select(addDays(new Date(),0))
+    history.replaceState(null, '', '#' + to)
+  }
+  function update(change: Editor) {
+    edit(change)
+    const version = ++writes.current
+    mark('正在保存草稿…')
+    void bridge.saveDraft({ key: draftKey.current, change }).then(
+      () => { if (version === writes.current) mark('草稿已加密保存') },
+      () => { if (version === writes.current) mark('草稿未保存，请检查日程版本') })
+  }
+  const [data, setData] = useState<Snapshot>()
+  const [day, select] = useState(() => addDays(new Date(), 0))
+  const [draft, edit] = useState<Editor>()
+  const [preview, show] = useState<Preview>()
+  const [busy, setBusy] = useState(false)
+  const [error, warn] = useState('')
+  const [notice, notify] = useState('')
+  const [settings, configure] = useState(false)
+  useEffect(() => {
+    if (!data || draft?.action !== 'edit') return
+    const current = data.events.find(e => e.id === draft.id)
+    if (!current) {
+      reset()
+      warn('这项日程已取消。')
+    } else if (current.revision !== draft.revision) {
+      show(undefined)
+      warn('另一入口已修改这项日程，请核对最新版本。')
+    }
+  }, [data, draft])
+  useEffect(() => {
+    if (route === 'today' && !draft && data && dayKey(day) !== dayKey(new Date())) {
+      select(addDays(new Date(), 0))
+    }
+  }, [route, draft, data, day])
+  async function refresh() {
+    await bridge.reconcile()
+    setData(await bridge.read())
+  }
+  async function perform(fn: () => Promise<void>) {
+    if (busy) return
+    setBusy(true)
+    warn('')
+    try { await fn() }
+    catch (e) {
+      const code = e instanceof Error ? e.message : ''
+      warn(errors[code] ?? '无法访问本地数据，请重试。')
+      if (code === 'stale') {
+        show(undefined)
+        setData(await bridge.read().catch(() => undefined))
+      }
+    } finally { setBusy(false) }
+  }
+  useEffect(() => {
+    const reload = () => { void refresh().catch(() => warn('本地数据读取失败，请重试。')) }
+    const target = location.hash.match(/^#alarm\/([0-9a-f-]{36})$/)?.[1]
+    const page = location.hash.slice(1)
+    go(Object.hasOwn(routes, page) ? page as Route : 'calendar')
+    void bridge.reconcile().then(() => bridge.read()).then(async snapshot => {
+      setData(snapshot)
+      if (target) {
+        const event = await bridge.resolveNotification(target)
+        if (event) {
+          select(addDays(new Date(event.start), 0))
+          focus(event.id)
+        } else warn('提醒已失效或不属于当前档案。')
+      }
+      if (snapshot.recovery) {
+        draftKey.current = snapshot.recovery.key
+        edit(snapshot.recovery.change)
+        mark('已恢复草稿，请重新预览')
+      }
+    }).catch(() => warn('本地数据读取失败，请重试。'))
+    const timer = window.setInterval(reload, 30000)
+    const changes = new BroadcastChannel('aura-' + profile)
+    changes.onmessage = reload
+    window.addEventListener('focus', reload)
+    return () => { window.removeEventListener('focus', reload); clearInterval(timer); changes.close() }
+  }, [bridge])
+
+  function reset() {
+    writes.current++
+    mark('')
+    edit(undefined)
+    show(undefined)
+    warn('')
+    notify('')
+    configure(false)
+  }
+  function manage(command:Management) {
+    if (!data) return
+    void perform(async () => {
+      await bridge.manage(command,data.seq)
+      const channel = new BroadcastChannel('aura-' + profile)
+      channel.postMessage(data.seq+1)
+      channel.close()
+      await refresh()
+      notify(command.type==='undo'?'已撤销':'已更新')
+    })
+  }
+  function create(draft:Draft) {
+    reset()
+    draftKey.current = crypto.randomUUID()
+    update({action:'create',draft})
+  }
+  function begin(event?: Entry) {
+    reset()
+    draftKey.current = crypto.randomUUID()
+    const start = +day === +addDays(new Date(), 0)
+      ? Math.ceil((Date.now()+600_000)/3600_000)*3600_000
+      : +new Date(dayKey(day)+'T09:00')
+    if (!event) {
+      const c = data?.calendars.find(c => c.visible && !c.archived && !c.readOnly)
+      const z = c?.zone ?? zone
+      const when = instant(local(start),z)
+      update({action:'create',draft:{title:'',start:when,end:when+3600000,zone:z,reminder:c ? c.reminder : 10,details:{calendar:c?.id ?? 'main'}}})
+    }
+    else {
+      const {id,revision,occurrence} = event
+      update({action:'edit',id,revision,draft:clean(event),...(occurrence?{key:occurrence,scope:'one'}:{})})
+    }
+  }
+  function move(e:Entry,start:number,end:number) {
+    draftKey.current = crypto.randomUUID()
+    update({action:'edit',id:e.id,revision:e.revision,draft:{...clean(e),start,end},
+      ...(e.occurrence?{key:e.occurrence,scope:'one'}:{})})
+  }
+  function prepare(change: Change) {
+    void perform(async () => show(await bridge.prepare(change)))
+  }
+  function confirm(p: Preview) {
+    void perform(async () => {
+      const { operationId, previewId, change } = p
+      const receipt = await bridge.commit({ operationId, previewId }, draftKey.current)
+        .catch(async error => {
+          const found = await bridge.receipt(operationId)
+          if (!found || found.previewId !== previewId) throw error
+          return found
+        })
+      const channel = new BroadcastChannel('aura-' + profile)
+      channel.postMessage(receipt.seq)
+      channel.close()
+      if (change.action === 'create' && change.draft.rule?.frequency === 'dates') pair(receipt.id)
+      go('calendar')
+      reset()
+      if (change.action !== 'remove') select(addDays(new Date(change.draft.start), 0))
+      notify((change.action === 'remove' ? '已取消日程' : '已保存') + ' · 回执 #' + receipt.seq)
+      setData(await bridge.read())
+      await refresh()
+    })
+  }
+
+  const removing = preview?.change.action === 'remove'
+  const fields = preview
+    ? preview.change.action === 'remove' ? preview.original : preview.change.draft
+    : draft?.draft
+  return <main>
+    <header><strong><i/>Aura</strong><span>浏览器模拟</span>
+      <button aria-label="档案与提醒设置" onClick={() => configure(!settings)} disabled={busy}>{profile}</button>
+    </header>
+    {settings && <section>
+      <h2>档案与提醒</h2>
+      <button disabled={busy} onClick={() => switchTo(profile === 'A' ? 'B' : 'A')}>切换到档案 {profile === 'A' ? 'B' : 'A'}</button>
+      <button disabled={busy} onClick={() => switchTo(profile)}>锁定</button>
+      <label>模拟平台<select value={data?.platform ?? 'Android'} disabled={busy || !data}
+        onChange={e => { const value = e.target.value === 'iOS' ? 'iOS' : 'Android'
+          void perform(async () => { await bridge.platform(value); await refresh() }) }}>
+        <option>Android</option><option>iOS</option>
+      </select></label>
+      <label><input type="checkbox" checked={!!data?.allowed} disabled={!data || busy}
+        onChange={e => {const value = e.target.checked; void perform(async () => {await bridge.permission(value); await refresh()})}}/>允许模拟通知</label>
+      <p>已使用本地口令加密。模拟登记不会发送系统通知。</p>
+    </section>}
+    {!draft && <nav>{(Object.keys(routes) as Route[]).map(key =>
+      <button key={key} aria-current={route === key ? 'page' : undefined} onClick={() => go(key)}>{routes[key]}</button>
+    )}</nav>}
+    {!draft && <div className="feedback"><span role="status">{notice}</span>
+      {data?.undo && <button disabled={busy} onClick={() => manage({type:'undo'})}>撤销上一步</button>}</div>}
+    {!draft && route === 'tools' && data && <Suspense fallback={<p>正在载入管理页…</p>}><Tools key={data.seq} data={data} bridge={bridge} manage={manage}/></Suspense>}
+    {!draft && route === 'chat' && data && <section>
+      <h2>离线日历对话</h2>
+      <p>试试“明天上午9点改报告一小时”“每周一09:00 例会 共4次”“查找 例会”“取消 例会”。</p>
+      <details><summary>下周找两个晚上练车，每次一小时，别连着</summary>
+        <div className="pair">{windowHours.map((time,i) => <label key={i}>{i?'晚间结束':'晚间开始'}
+          <input type="time" value={time} onChange={e => {hours(windowHours.map((v,k) => k===i?e.target.value:v));offer([])}}/></label>)}</div>
+        <button onClick={() => say('下周找两个晚上练车，每次一小时，别连着')}>填入示例</button>
+      </details>
+      <form onSubmit={e => {
+        e.preventDefault()
+        warn('')
+        offer([])
+        const ask = text.match(/下周.*?两[个次]?晚上([^，,。]+)/)
+        if (ask && windowHours.every(Boolean)) {
+          const proposals = eveningPlans(data.events,data.calendars,ask[1],Date.now(),zone,windowHours[0],windowHours[1])
+          offer(proposals)
+          notify(proposals.length ? '选一组时间再确认。未检查的日历有 '+(data.calendars.filter(c=>!c.busy||c.archived).map(c=>c.name).join('、')||'无') :
+            '没有间隔一天以上且开始时间相同的组合，请扩大晚间范围。')
+          return
+        }
+        if (/第二次.*(推迟|延后)半小时/.test(text)) {
+          const event = data.events.find(e => e.id===lastPair)
+          const second = event && expand([event],event.start,event.start+8*DAY)[1]
+          if (second) move(second,second.start+1800000,second.end+1800000)
+          else warn('找不到上一组安排，请在日历中选择事件。')
+          return
+        }
+        const query = text.trim().match(/^(查找|取消|改期|修改)\s*(.+)$/)
+        if (query) {
+          const list = data.events.filter(e => e.title.includes(query[2]))
+          results(list)
+          notify(list.length ? '选择对应日程，核对后再确认操作。' : '未找到匹配的日程。')
+          return
+        }
+        try {
+          const d = propose(text)
+          if (d) {create(d);return}
+        } catch { /* Keep the request editable when parsing fails. */ }
+        begin()
+        warn('未识别完整时段，请手动补充后预览。')
+      }}>
+        <label>告诉 Aura 你的安排<input required value={text} onChange={e => {say(e.target.value);results([]);offer([])}}/></label>
+        <button className="primary">发送</button>
+      </form>
+      {plans.map(d => <button className="entry" key={String(d.start)+d.rule?.include?.[0]} onClick={() => create(d)}>
+        {d.title} · {local(d.start).replace('T',' ')} 和 {d.rule?.include?.[0]} 同一时刻，各一小时
+      </button>)}
+      {matches.map(m => data.events.find(e => e.id===m.id)).map(e => e && <button className="entry" key={e.id} onClick={() => begin(e)}>{e.title} · {local(e.start)}</button>)}
+    </section>}
+    {!draft && route === 'records' && <>
+      <h1>操作记录</h1>
+      {data && !data.history.length && <section>还没有操作记录</section>}
+      {data?.history.map(r => {
+        const event = data.events.find(e => e.id === r.id)
+        return <button key={r.operationId} disabled={!event} className="entry" onClick={() => begin(event)}>
+          <span>#{r.seq}</span><span>{event?.title ?? '日程已取消'}<small>已提交 · 版本 {r.revision}
+          {event && ' · 当前版本 ' + event.revision}</small></span>
+        </button>
+      })}
+    </>}
+    {!draft && route === 'reminders' && <>
+      <h1>模拟提醒</h1>
+      <p>{data?.platform} · {data?.allowed ? '仅模拟登记和点击，不发送系统通知' : '通知权限已关闭'}</p>
+      {data && <p>已登记 {Object.values(data.deliveries).filter(d => d.state==='accepted').length} 项 · 已错过 {Object.values(data.deliveries).filter(d => d.state==='expired').length} 项 · 重复日程滚动检查未来 120 天</p>}
+      {data && !Object.keys(data.deliveries).length && <section>暂无提醒</section>}
+      {data && Object.entries(data.deliveries).sort(([,a],[,b]) => (a.at ?? 0) - (b.at ?? 0)).map(([id,d]) =>
+        <div key={id} className="alarm"><button className="entry" disabled={!d.token || busy} onClick={() => void perform(async () => {
+          const entry = await bridge.resolveNotification(d.token!)
+          if (!entry) { await refresh(); warn('提醒已失效。'); return }
+          go('calendar')
+          select(addDays(new Date(entry.start),0))
+          focus(entry.id)
+          await refresh()
+        })}>
+          <span>有一项提醒<small>{d.at !== null && local(d.at).replace('T',' ')} · {labels[d.state]}{d.muted && ' · 静默'}</small></span>
+          {d.token && '定位日程 ›'}
+        </button>
+        {d.token && <button disabled={busy} onClick={() => {
+          history.replaceState(null, '', '#alarm/' + d.token)
+          location.reload()
+        }}>模拟冷启动</button>}
+        <button disabled={busy} onClick={() => manage({type:'alarm',id,minutes:10})}>稍后 10 分钟</button>
+        <button disabled={busy} onClick={() => manage({type:'alarm',id,minutes:0})}>关闭本次</button>
+        </div>)}
+    </>}
+    {!data && <p>正在读取日程…</p>}
+    {!draft && data && (route === 'calendar' || route === 'today') &&
+      <Board key={route} today={route==='today'} day={day} select={select} data={data} begin={begin} create={create} move={move} manage={manage} highlight={highlight}/>}
+    {draft && fields && <form onSubmit={e => {
+      e.preventDefault()
+      if (preview) confirm(preview)
+      else prepare(draft)
+    }}>
+      <h1>{removing ? '取消这项日程？' : preview ? '确认日程' : draft.action === 'edit' ? '编辑日程' : '新建日程'}</h1>
+      {draft.action === 'edit' && data?.events.filter(e => e.id === draft.id && e.revision !== draft.revision).map(e =>
+        <aside key={e.id}>当前版本 · {e.title} · {local(e.start)} – {local(e.end)}
+          <button type="button" onClick={() => begin(e)}>载入当前版本</button>
+          <button type="button" onClick={() => update({...draft,revision:e.revision})}>保留草稿重新核对</button>
+        </aside>)}
+      <fieldset disabled={busy || !!preview}>
+        {data && <EventFields editor={draft} d={fields} entry={draft.action === 'edit'?data.events.find(e=>e.id===draft.id):undefined}
+          calendars={data.calendars} update={update} preview={!!preview}/>}
+      </fieldset>
+      <p role="status">{saved}</p>
+      {preview && fields.rule && !(draft.action === 'edit' && draft.scope === 'one') && <aside>重复日程按未来 90 天检查重叠。单次改期与取消保留原实例日期。</aside>}
+      {draft.action === 'edit' && !preview && <button type="button" onClick={() => create({...clean(fields),title:fields.title+' 副本'})}>复制日程</button>}
+      {!!preview?.conflicts.length && <aside>⚠ 时间冲突，确认后将保留重叠安排
+        {preview.conflicts.map(e => <p key={e.id+(e.occurrence ?? '')}>{e.title} · {local(e.start).replace('T',' ')} – {local(e.end).replace('T',' ')}</p>)}</aside>}
+      <div className="row">
+        <button type="button" disabled={busy} onClick={() => preview ? show(undefined) : void perform(async () => { await bridge.discard(draftKey.current); reset() })}>{preview?'返回调整':'放弃'}</button>
+        {draft.action === 'edit' && !preview && <button type="button" disabled={busy} onClick={() =>
+          prepare({action:'remove',id:draft.id,revision:draft.revision,...(draft.key?{key:draft.key,scope:draft.scope}:{})})}>取消日程</button>}
+        <button className="primary" disabled={busy}>{removing?'确认取消':preview?'确认保存':'预览'}</button>
+      </div>
+    </form>}
+    {error && <aside role="alert">{error} <button disabled={busy} onClick={() => void perform(refresh)}>刷新议程</button></aside>}
+    <footer>本地档案 {profile} · {data ? '模拟通知' + (data.allowed ? '已开启' : '未开启') : '正在读取设置'}</footer>
+  </main>
+}
