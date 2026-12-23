@@ -1,4 +1,4 @@
-import type { CalendarBridge, Preview, Profile, Receipt, Snapshot, Recovery, Library } from '../../packages/contracts/calendar.ts'
+import type { AuraBridge, Preview, Profile, Receipt, Snapshot, Recovery, Library } from '../../packages/contracts/calendar.ts'
 import { applyChange, exact, validate } from '../components/calendar.ts'
 
 import { defaultCalendar, expand, DAY, onDate } from '../components/time.ts'
@@ -6,6 +6,7 @@ import { library, pack, unpack, validateLibrary } from './backup.ts'
 import { applyAssistant, deadline, emptyAssistant, recordCheck, watchURL } from '../components/assistant.ts'
 import { generateBrief } from '../components/brief.ts'
 import { restoreAssistant, textHash } from './assistantBackup.ts'
+import { applyMind, freshMind, reflect } from '../components/mind.ts'
 import { unlock } from './vault.ts'
 import { reconcileNotifications, schedule } from './notifications.ts'
 
@@ -18,10 +19,10 @@ type Store = Omit<Snapshot, 'history' | 'undo'> & {
   policy: number
 }
 
-export async function connect(profile: Profile, password: string, setup = false, now = Date.now): Promise<CalendarBridge> {
+export async function connect(profile: Profile, password: string, setup = false, now = Date.now): Promise<AuraBridge> {
   if (profile !== 'A' && profile !== 'B') throw Error('denied')
   const vault = await unlock<Store>(profile, password, () => ({
-    assistant:emptyAssistant(), seq: 0, events: [], calendars:[defaultCalendar()], filters:[], trash:[], deliveries: {}, receipts: {}, registrations: {}, allowed: true, policy: 0, platform: 'Android'
+    toolsPaused:false, mind:freshMind(), assistant:emptyAssistant(), seq: 0, events: [], calendars:[defaultCalendar()], filters:[], trash:[], deliveries: {}, receipts: {}, registrations: {}, allowed: true, policy: 0, platform: 'Android'
   }), setup)
   const checking = new Map<string,AbortController>()
   let closed = false
@@ -33,6 +34,8 @@ export async function connect(profile: Profile, password: string, setup = false,
       state.calendars ??= [defaultCalendar()]
       state.trash ??= []
       state.filters ??= []
+      state.toolsPaused ??= false
+      state.mind ??= freshMind()
       state.assistant ??= emptyAssistant()
       return work(state)
     })
@@ -42,6 +45,27 @@ export async function connect(profile: Profile, password: string, setup = false,
   let pending: (Preview & { seq: number; policy: number }) | undefined
 
   return {
+    async pauseTools(paused) {
+      if (typeof paused!=='boolean') throw Error('invalid')
+      await run('readwrite',s=>{
+        if (paused===s.toolsPaused) return
+        s.toolsPaused=paused
+        s.policy++
+        s.registrations={}
+        s.deliveries={}
+        for (const w of s.assistant.watches) w.revision++
+        s.assistant.version++
+        if (!paused) schedule(s,now())
+      })
+      if (paused) for (const controller of checking.values()) controller.abort()
+    },
+    async converse(input,version) {
+      const action=structuredClone(input)
+      await run('readwrite',s=>{
+        if (s.mind.version!==version) throw Error('stale')
+        applyMind(s.mind,action,now())
+      })
+    },
     async assist(input,version) {
       const action = structuredClone(input)
       let hash = ''
@@ -76,7 +100,7 @@ export async function connect(profile: Profile, password: string, setup = false,
       checking.set(id,controller)
       try {
         const {bulletin} = await import('./watch.ts')
-        const watch = await run('readonly',s=>s.assistant.watches.find(w=>w.id===id))
+        const watch = await run('readonly',s=>scheduled && s.toolsPaused ? undefined : s.assistant.watches.find(w=>w.id===id))
         if (!watch?.enabled || (scheduled && watch.next>now()) || controller.signal.aborted) return false
         const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])
         const result = await bulletin(watch.url,signal).then(text=>deadline(text,now())).catch(()=>undefined)
@@ -209,12 +233,12 @@ export async function connect(profile: Profile, password: string, setup = false,
         if (!['undo','alarm'].includes(command.type)) s.previous = previous
         if (command.type === 'backup') delete s.previous
         s.seq++
-        schedule(s,now())
+        if (!s.toolsPaused) schedule(s,now())
       })
       if (restored?.assistant) for (const controller of checking.values()) controller.abort()
     },
-    read: () => run('readonly', ({ assistant, seq, events, deliveries, allowed, platform, receipts, recovery,calendars,trash,filters,previous }) =>
-      ({ assistant, seq, events, deliveries, allowed,calendars,trash,filters,undo:!!previous, platform: platform ?? 'Android', recovery,
+    read: () => run('readonly', ({ toolsPaused, mind, assistant, seq, events, deliveries, allowed, platform, receipts, recovery,calendars,trash,filters,previous }) =>
+      ({ toolsPaused, mind, assistant, seq, events, deliveries, allowed,calendars,trash,filters,undo:!!previous, platform: platform ?? 'Android', recovery,
         history: Object.values(receipts).sort((a,b) => b.seq - a.seq) })),
     saveDraft(input: Recovery) {
       if (closed) return Promise.reject(Error('denied'))
@@ -249,7 +273,7 @@ export async function connect(profile: Profile, password: string, setup = false,
     },
     resolveNotification(token) {
       return run('readonly', s => {
-        if (!s.allowed || typeof token !== 'string' || !token) return
+        if (s.toolsPaused || !s.allowed || typeof token !== 'string' || !token) return
         const found = Object.entries(s.deliveries).find(([,d]) => d.token === token && ['due','accepted'].includes(d.state))
         if (!found) return
         const [id,d] = found
@@ -297,7 +321,7 @@ export async function connect(profile: Profile, password: string, setup = false,
         for (const key of Object.keys(s.snoozed ?? {})) if (key.split(':')[0] === original) delete s.snoozed![key]
         const affected = () => Object.keys(s.deliveries).some(k => [original,id].includes(k.split(':')[0]))
         const hadAlarm = affected()
-        schedule(s,now())
+        if (!s.toolsPaused) schedule(s,now())
         const effect = hadAlarm || affected() ? 'pending' : 'none'
         const receipt: Receipt = { ...params, seq: ++s.seq, id, revision, state: 'committed', effect }
         s.receipts[operationId] = receipt
@@ -314,6 +338,13 @@ export async function connect(profile: Profile, password: string, setup = false,
         for (const d of Object.values(s.deliveries)) { d.state = 'pending'; delete d.token }
       })
     },
-    reconcile: () => run('readwrite', s => { schedule(s, now()); reconcileNotifications(s, now()); generateBrief(s.assistant,now()) })
+    reconcile: () => run('readwrite', s => {
+      const at=now()
+      reflect(s.mind,at)
+      if (s.toolsPaused) return
+      schedule(s,at)
+      reconcileNotifications(s,at)
+      generateBrief(s.assistant,at)
+    })
   }
 }

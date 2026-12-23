@@ -1,21 +1,25 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 
 import { fields as clean } from '../../core/components/calendar.ts'
 import { eveningPlans, propose } from '../../core/components/dialogue.ts'
 import { afternoon, blocks } from '../../core/components/planning.ts'
 import type { Action } from '../contracts/assistant.ts'
 const AssistantPage = lazy(async()=>({default:(await import('./assistant.tsx')).AssistantPage}))
-import { Board } from './board.tsx'
-import { lazy, Suspense } from 'react'
+const Board = lazy(async()=>({default:(await import('./board.tsx')).Board}))
 const Tools = lazy(async () => ({default:(await import('./tools.tsx')).Tools}))
 import { EventFields } from './editor.tsx'
 import { addDays, dayKey, local } from './util.ts'
 import { instant, expand, DAY } from '../../core/components/time.ts'
-import type { CalendarBridge, Change, Editor, Draft, Management, Entry, Preview, Profile, Snapshot } from '../contracts/calendar.ts'
+import type { AuraBridge, Change, Editor, Draft, Management, Entry, Preview, Profile, Snapshot } from '../contracts/calendar.ts'
+import { Companion } from './companion.tsx'
+import { Icon } from './presence.tsx'
+import type { MindAction } from '../contracts/mind.ts'
 import './style.css'
+import './aura.css'
 
 const labels = { pending: '提醒待登记', accepted: '模拟提醒已登记', denied: '仅应用内可见', expired: '提醒时间已过', failed: '提醒登记失败', deferred: '等待空余名额', due: '提醒已到时' }
 const errors: Record<string, string> = {
+  nameExists:'已有一个称呼，请到记忆中修正或遗忘原来的称呼。',
   cycle:'任务之间存在循环依赖，请调整前置任务。',
   conflict:'回收站已有相同来源的日程，请先恢复。',detached:'请先选择无法匹配的例外如何处理。',invalid:'请检查各项输入。',denied:'日历不可写，或会话已锁定。',range:'日期或文件超出可处理范围。',
   rule:'请检查重复次数、日期和星期。',backup:'备份校验失败，原数据未变。',
@@ -24,11 +28,14 @@ const errors: Record<string, string> = {
   title: '请填写日程标题。', zone: '请检查设备时区。'
 }
 
-const routes = { today: '今天', assistant:'助理', calendar: '日历', reminders: '提醒', chat:'对话', records: '记录', tools:'管理' }
+const primary = {chat:'对话', memory:'记忆', inner:'内在', toolbox:'工具'}
+const utilities = {today:'今天', assistant:'项目与资料', calendar:'日历', plan:'安排时间', reminders:'提醒', records:'操作记录', tools:'管理与备份'}
+const descriptions = {today:'待办、简报与今天的安排',assistant:'收件箱、任务、追踪与周报',calendar:'查看日程、查找空闲时间',plan:'用文字创建或调整日程',reminders:'提醒队列与模拟投递',records:'查看日程操作回执',tools:'日历集、文件交换与工具数据备份'}
+const routes = {...primary,...utilities}
 type Route = keyof typeof routes
 
-export function Calendar({ profile, switchTo, bridge }: {
-  profile: Profile; switchTo: (p: Profile) => void; bridge: CalendarBridge
+export function Aura({ profile, switchTo, bridge }: {
+  profile: Profile; switchTo: (p: Profile) => void; bridge: AuraBridge
 }) {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const [highlight, focus] = useState('')
@@ -37,7 +44,11 @@ export function Calendar({ profile, switchTo, bridge }: {
   const [windowHours,hours] = useState(['18:00','22:00'])
   const [lastPair,pair] = useState('')
   const [matches,results] = useState<Entry[]>([])
-  const [route, navigate] = useState<Route>('calendar')
+  const [route, navigate] = useState<Route>('chat')
+  useEffect(()=>{
+    document.title = 'Aura · '+routes[route]
+    return ()=>{ document.title='Aura' }
+  },[route])
   const [saved, mark] = useState('')
   const draftKey = useRef<string>(crypto.randomUUID())
   const writes = useRef(0)
@@ -104,7 +115,8 @@ export function Calendar({ profile, switchTo, bridge }: {
     const reload = () => { void refresh().catch(() => warn('本地数据读取失败，请重试。')) }
     const target = location.hash.match(/^#alarm\/([0-9a-f-]{36})$/)?.[1]
     const page = location.hash.slice(1)
-    go(Object.hasOwn(routes, page) ? page as Route : 'calendar')
+    const initial=target?'calendar':Object.hasOwn(routes,page)?page as Route:'chat'
+    go(initial)
     void bridge.reconcile().then(() => bridge.read()).then(async snapshot => {
       setData(snapshot)
       if (target) {
@@ -114,7 +126,7 @@ export function Calendar({ profile, switchTo, bridge }: {
           focus(event.id)
         } else warn('提醒已失效或不属于当前档案。')
       }
-      if (snapshot.recovery) {
+      if (snapshot.recovery && initial==='calendar' && !target) {
         draftKey.current = snapshot.recovery.key
         edit(snapshot.recovery.change)
         mark('已恢复草稿，请重新预览')
@@ -128,9 +140,10 @@ export function Calendar({ profile, switchTo, bridge }: {
   }, [bridge])
 
   useEffect(()=>{
+    if (data?.toolsPaused) return
     const due = data?.assistant.watches.find(w=>w.enabled && w.next<=Date.now())
     if (due) check(due.id,true)
-  },[data?.assistant])
+  },[data?.assistant,data?.toolsPaused])
 
   function check(id:string,scheduled=false) {
     const run=()=>bridge.check(id,scheduled)
@@ -145,6 +158,17 @@ export function Calendar({ profile, switchTo, bridge }: {
       setData(await bridge.read())
     })
       .catch(()=>warn('检查中断，请刷新后重试。'))
+  }
+  function converse(action:MindAction,done?:()=>void) {
+    if (!data) return
+    void perform(async()=>{
+      await bridge.converse(action,data.mind.version)
+      done?.()
+      const channel=new BroadcastChannel('aura-'+profile)
+      channel.postMessage('mind')
+      channel.close()
+      setData(await bridge.read())
+    })
   }
   function assist(action:Action,done?:()=>void) {
     if (!data) return
@@ -234,8 +258,14 @@ export function Calendar({ profile, switchTo, bridge }: {
   const fields = preview
     ? preview.change.action === 'remove' ? preview.original : preview.change.draft
     : draft?.draft
-  return <main>
-    <header><strong><i/>Aura</strong><span>浏览器模拟</span>
+  const core=route==='chat'||route==='memory'||route==='inner'
+  const utility=Object.hasOwn(utilities,route)
+  return <main className={draft||utility?'workspace':'home'}>
+    <header><strong><Icon name="star"/>Aura</strong>
+      {!draft && <nav aria-label="主导航">{(Object.keys(primary) as (keyof typeof primary)[]).map(key=>
+        <button key={key} aria-current={route===key || (key==='toolbox'&&utility)?'page':undefined}
+          onClick={()=>go(key)}><Icon name={key}/>{primary[key]}</button>)}</nav>}
+      <span>本地档案</span>
       <button aria-label="档案与提醒设置" onClick={() => configure(!settings)} disabled={busy}>{profile}</button>
     </header>
     {settings && <section>
@@ -251,12 +281,36 @@ export function Calendar({ profile, switchTo, bridge }: {
         onChange={e => {const value = e.target.checked; void perform(async () => {await bridge.permission(value); await refresh()})}}/>允许模拟通知</label>
       <p>已使用本地口令加密。模拟登记不会发送系统通知。</p>
     </section>}
-    {!draft && <nav>{(Object.keys(routes) as Route[]).map(key =>
-      <button key={key} aria-current={route === key ? 'page' : undefined} onClick={() => go(key)}>{routes[key]}</button>
-    )}</nav>}
-    {!draft && <div className="feedback"><span role="status">{notice}</span>
+    {!draft && utility && data?.toolsPaused && <p>工具自动运行已暂停，可在工具页恢复。</p>}
+    {!draft && utility && <div className="crumb">
+      <button onClick={()=>go('toolbox')}><Icon name="back"/>工具</button> / {routes[route]}
+    </div>}
+    {!draft && !settings && data && core && <Companion m={data.mind} page={route} go={go} act={converse} busy={busy}/>}
+    {!draft && route==='toolbox' && <div className="space">
+      <h1>工具</h1><p>按需打开。这里的数据不会自动进入共同记忆。</p>
+      {data && <label><input type="checkbox" checked={!data.toolsPaused} disabled={busy} onChange={e=>{
+        const paused=!e.target.checked
+        if (paused && !window.confirm('暂停工具自动运行？将停止自动检查网页、生成周报和登记提醒，保留工具数据。')) return
+        void perform(async()=>{
+          await bridge.pauseTools(paused)
+          const channel=new BroadcastChannel('aura-'+profile)
+          channel.postMessage('tools')
+          channel.close()
+          await refresh()
+        })
+      }}/> 工具自动运行 · 网页检查、定时周报和日历提醒</label>}
+      {data?.recovery && <button className="entry" onClick={()=>{
+        if (!data.recovery) return
+        draftKey.current=data.recovery.key
+        edit(data.recovery.change)
+        mark('已恢复草稿，请重新预览')
+      }}>继续上次的日程草稿</button>}
+      <div className="shelf">{(Object.keys(utilities) as (keyof typeof utilities)[]).map(key=>
+        <button key={key} onClick={()=>go(key)}><b>{utilities[key]}</b><small>{descriptions[key]}</small></button>)}</div>
+    </div>}
+    {!draft && !core && <div className="feedback"><span role="status">{notice}</span>
       {data?.undo && <button disabled={busy} onClick={() => manage({type:'undo'})}>撤销日历操作</button>}</div>}
-    {!draft && data?.assistant.watches.map(w=>{
+    {!draft && !core && !data?.toolsPaused && data?.assistant.watches.map(w=>{
       const change=w.changes[0]
       if (!w.enabled || !change || w.changes.length<=(w.seen??0) || change.after.date>=change.before.date) return null
       return <aside role="status" key={w.id}>
@@ -273,7 +327,7 @@ export function Calendar({ profile, switchTo, bridge }: {
         begin={begin} create={create} move={move} open={()=>go('assistant')} trial={bridge.trial}/>
     </Suspense>}
     {!draft && route === 'tools' && data && <Suspense fallback={<p>正在载入管理页…</p>}><Tools key={data.seq} data={data} bridge={bridge} manage={manage}/></Suspense>}
-    {!draft && route === 'chat' && data && <section>
+    {!draft && route === 'plan' && data && <section>
       <h2>离线日历对话</h2>
       <p>关联任务可说“把提交安排到9日下午，留一个小时”。默认使用截止月份，无截止时使用本月。</p>
       {data.history.filter(r=>data.events.some(e=>e.id===r.id && e.details?.task)).slice(0,3).map(r=>{
@@ -293,12 +347,12 @@ export function Calendar({ profile, switchTo, bridge }: {
         const request = text.trim().match(/^把(.+?)安排到(?:(\d{1,2})月)?(\d{1,2})日下午[，,]?留一(?:个)?小时$/)
         if (request) {
           const tasks = data.assistant.tasks.filter(t=>!['完成','取消'].includes(t.status)&&t.title.includes(request[1]))
-          if (tasks.length!==1) return warn('请在助理页选择唯一的待办任务。')
+          if (tasks.length!==1) return warn('请在项目与资料页选择唯一的待办任务。')
           const task = tasks[0], now = Date.now()
           const day = (task.due||dayKey(new Date())).slice(0,7)
           const target = (request[2]?day.slice(0,5)+request[2].padStart(2,'0'):day)+'-'+request[3].padStart(2,'0')
           const entries = blocks(data,task,now).items.filter(e=>e.end>now)
-          if (entries.length>1) return warn('有多个时间块，请在助理页选择要改期的一项。')
+          if (entries.length>1) return warn('有多个时间块，请在项目与资料页选择要改期的一项。')
           const slot = afternoon(data,task,target,60,now,entries[0])
           if (!slot || dayKey(new Date(slot.start))!==target) return warn('当天下午没有可用的一小时，请核对日期。')
           if (entries[0]) move(entries[0],slot.start,slot.end)
@@ -378,9 +432,9 @@ export function Calendar({ profile, switchTo, bridge }: {
         <button disabled={busy} onClick={() => manage({type:'alarm',id,minutes:0})}>关闭本次</button>
         </div>)}
     </>}
-    {!data && <p>正在读取日程…</p>}
+    {!data && <p>正在读取本地档案…</p>}
     {!draft && data && (route === 'calendar' || route === 'today') &&
-      <Board key={route} today={route==='today'} day={day} select={select} data={data} begin={begin} create={create} move={move} manage={manage} highlight={highlight}/>}
+      <Suspense fallback={<p>正在载入日历…</p>}><Board key={route} today={route==='today'} day={day} select={select} data={data} begin={begin} create={create} move={move} manage={manage} highlight={highlight}/></Suspense>}
     {draft && fields && data?.assistant.tasks.filter(t=>t.id===fields.details?.task).map(t=>
       <aside key={t.id}>关联任务 · {t.project} / {t.title}
         {t.due && dayKey(new Date(fields.end-1))>t.due && ' · 时间块超过任务截止日 '+t.due}
@@ -413,6 +467,6 @@ export function Calendar({ profile, switchTo, bridge }: {
       </div>
     </form>}
     {error && <aside role="alert">{error} <button disabled={busy} onClick={() => void perform(refresh)}>刷新议程</button></aside>}
-    <footer>本地档案 {profile} · {data ? '模拟通知' + (data.allowed ? '已开启' : '未开启') : '正在读取设置'}</footer>
+    {!core && <footer>本地档案 {profile} · {data ? '模拟通知' + (data.allowed ? '已开启' : '未开启') : '正在读取设置'}</footer>}
   </main>
 }
