@@ -48,6 +48,42 @@ function words(text:string) {
     Array.from({length:p.length-1},(_,i)=>p.slice(i,i+2))))
 }
 
+// Only expand unambiguous, curated synonyms. No derived index survives correction.
+const groups=[
+  ['散步','遛弯','漫步'],['跑步','慢跑','晨跑','夜跑'],['自行车','单车'],
+  ['电影','影片','观影'],['读书','阅读','看书'],['摄影','拍照','拍摄照片'],
+  ['旅行','旅游','出游'],['烹饪','做饭','下厨'],['音乐','听歌','听曲'],
+  ['绘画','画画','作画'],['睡觉','睡眠','入睡'],['加班','延时工作']
+]
+export const associationLimit=128
+function associate(m:Mind,text:string) {
+  if (!m.associations || /不想/.test(text)) return
+  const cues=groups.filter(group=>group.some(word=>text.includes(word)))
+  if (!cues.length) return
+  let result
+  for (const item of m.memories.slice(0,associationLimit)) {
+    const group=cues.find(g=>g.some(word=>item.value.includes(word)))
+    if (!group) continue
+    if (result) return // Two plausible sources: abstain.
+    result={item,reason:'近义线索「'+group.find(w=>text.includes(w))+'」与「'+group.find(w=>item.value.includes(w))+'」'}
+  }
+  return result
+}
+
+// At most one vote per UTC day. Recompute after removal, without a second profile store.
+export function temperament(m:Mind) {
+  const days=new Map<number,Turn>()
+  for (const turn of m.turns) {
+    if (!turn.feedback || turn.feedbackAt===undefined) continue
+    const day=Math.floor(turn.feedbackAt/(24*hour))
+    if ((days.get(day)?.feedbackAt??-Infinity)<=turn.feedbackAt) days.set(day,turn)
+    if (days.size>14) days.delete(Math.min(...days.keys()))
+  }
+  const votes=[...days.values()]
+  const score=votes.reduce((sum,t)=>sum+(t.feedback==='多问'?1:-1),0)
+  return {days:votes.length, tendency:score>=3?'多问':score<=-3?'少问':'随风格'}
+}
+
 function retrieve(m:Mind,text:string,now:number) {
   const query=words(text)
   const name=/我叫(什么|啥)|我的名字|我是谁/.test(text)
@@ -78,17 +114,28 @@ function respond(m:Mind,action:Extract<MindAction,{type:'say'}>,now:number):Turn
   const recall=/记得|记不记得|我的名字|我叫(什么|啥)|我是谁|我喜欢什么/.test(text)
   const context=action.context && m.memories.find(x=>x.id===action.context)
   if (action.context && !context) throw Error('stale')
-  const item=context||retrieve(m,text,now)
-  const explore=style==='探索' && tone!=='疲惫' && tone!=='紧张' && state.arousal<.9
+  if (action.volume!==undefined) {
+    if (!['轻','中','响'].includes(action.volume)) throw Error('invalid')
+    turn.volume=action.volume
+  }
+  const {tendency}=temperament(m)
+  const quiet=style==='简短'||tendency==='少问'||action.volume==='轻'
+  const explore=!quiet && (style==='探索'||tendency==='多问') &&
+    tone!=='疲惫' && tone!=='紧张' && state.arousal<.9
   const reply=(value:string,reason:string,source?:string)=>{
     turn.reply=value
-    turn.reason=reason
+    turn.reason=reason+(tendency==='随风格'||style==='简短'?'':' · 长期反馈倾向'+tendency)+
+      (action.volume==='轻'?' · 轻声时减少追问':'')
     if (source) turn.source=source
     return turn
   }
   if (/^你(现在|今天)?(的)?(心情|感觉|状态)|^你还好吗/.test(text))
     return reply('此刻偏'+state.name+'。这是根据我们最近的交流推算的模拟状态。','参考先前交流的情绪强度与间隔')
-  if (/^(请|帮我)?记住/.test(text)) return reply('点这条消息下的「记住」，确认后我才能在以后的对话里想起它。','等待明确确认')
+  if (/^(请|帮我)?记住/.test(text)) {
+    turn.reply='点这条消息下的「记住」，确认后我才能在以后的对话里想起它。'
+    turn.reason='等待明确确认'
+    return turn
+  }
   if (/^(请)?(忘记|忘掉|删除)/.test(text)) return reply('可以到「记忆」选中那一条，确认遗忘。我不会仅凭这句话删除内容。','删除需要确认')
   const linked=recent && previous.source && m.memories.find(x=>x.id===previous.source)
   if (!context && linked && /^(不是|不对|猜错了|不是这件事|不是这个)[。！! ]*$/.test(text))
@@ -98,19 +145,26 @@ function respond(m:Mind,action:Extract<MindAction,{type:'say'}>,now:number):Turn
     const follow=origin?.explicit && ['低落','紧张','疲惫'].includes(origin.tone)
       ?'那次你标注了「'+origin.tone+'」。这次想让我听你说，还是一起想想？'
       :'那我们接着说。后来怎么样了？'
-    return reply(style==='简短'?'嗯，我在听。':follow,'你确认了上一轮联想',linked.id)
+    return reply(quiet?'嗯，我在听。':follow,'你确认了上一轮联想',linked.id)
+  }
+  if (!context && /别提|不要提|不想聊|别联想|不要联想/.test(text))
+    return reply('好，我们换个话题。','尊重你这次的拒绝')
+  const item=context||retrieve(m,text,now)
+  if (!item) {
+    const match=associate(m,text)
+    if (match) return reply('可能有关的是「'+match.item.value+'」。'+(explore?'你指的是这件事吗？':''),match.reason,match.item.id)
   }
   if (item) {
     const origin=m.turns.find(t=>t.id===item.id)
-    if (!recall && item.revision===1 && origin?.explicit && tone==='喜悦' && ['紧张','低落','疲惫'].includes(origin.tone))
+    if (!quiet && !recall && item.revision===1 && origin?.explicit && tone==='喜悦' && ['紧张','低落','疲惫'].includes(origin.tone))
       return reply('上次提到「'+item.value+'」时，你标注了「'+origin.tone+'」。这次听着像有好消息，和它有关吗？','同一条记忆中的感受发生了变化',item.id)
     const lead=recall?'我记得你说过':tone==='喜悦'?'听起来有好消息！我想起':'我想起你说过'
-    const end=recall||style==='简短'?'。':explore?'。这次和那时有什么不同？':'。和这件事有关吗？'
+    const end=recall||quiet?'。':explore?'。这次和那时有什么不同？':'。和这件事有关吗？'
     return reply(lead+'「'+item.value+'」'+end,context?'你选中了这段记忆':recall?'你询问了已确认的记忆':'这句话与记忆有相同的线索',item.id)
   }
-  if (recall) return reply('我没有找到吻合的记忆。你愿意给我一点线索吗？','没有匹配的已确认记忆')
+  if (recall) return reply('我没有找到吻合的记忆。'+(quiet?'':'你愿意给我一点线索吗？'),'没有匹配的已确认记忆')
   if (/^(你好|嗨|早安|晚上好|晚安|在吗)[呀啊！!。？? ]*$/.test(text))
-    return reply(text.startsWith('晚安')?'晚安，愿你睡得安稳。':'我在。'+(style==='简短'?'':'你想从哪儿说起？'),'问候')
+    return reply(text.startsWith('晚安')?'晚安，愿你睡得安稳。':'我在。'+(quiet?'':'你想从哪儿说起？'),'问候')
   if (recent && /^(刚才|上一句|我刚才|我刚刚).*(说了什么|说的是什么|说什么)/.test(text))
     return reply('刚才你说「'+(m.memories.find(x=>x.id===previous.id)?.value??previous.text)+'」。','只引用最近 20 分钟内的上一轮',previous.id)
   if (tone==='平静' && recent && ['低落','紧张','疲惫'].includes(previous.tone) && !/没事|好了|别提/.test(text))
@@ -127,7 +181,7 @@ function respond(m:Mind,action:Extract<MindAction,{type:'say'}>,now:number):Turn
   const topic=text.replace(/[。！？!?]+$/,'').split(/[，,。；]/).at(-1)?.slice(0,32)
   if (tone==='平静' && style!=='简短' && topic && topic.length>=3)
     return reply(explore?'说到「'+topic+'」，你最先想到什么？':'「'+topic+'」——我在听，你可以接着说。','沿用这句话的最后一个片段')
-  if (recent && previous.tone===tone && tone!=='平静' && style!=='简短') {
+  if (recent && previous.tone===tone && tone!=='平静' && !quiet) {
     const continuation:Record<Tone,string>={
       平静:base,喜悦:'你又提到一件高兴的事。想把这一刻记下来吗？',
       低落:'这份难过好像还在。如果你愿意，我们可以只说最难的那一小段。',
@@ -146,6 +200,8 @@ function unlink(m:Mind,id:string) {
     delete t.source
     t.reply='这条回应的依据已移除。'
     t.reason='已失效'
+    delete t.feedback
+    delete t.feedbackAt
   }
 }
 export function applyMind(m:Mind,a:MindAction,now:number) {
@@ -187,6 +243,29 @@ export function applyMind(m:Mind,a:MindAction,now:number) {
       }
       break
     }
+    case 'associations':
+      if (typeof a.enabled!=='boolean') throw Error('invalid')
+      m.associations=a.enabled
+      break
+    case 'feedback': {
+      const turn=m.turns.find(t=>t.id===a.id)
+      if (!turn || turn.reason==='已失效') throw Error('stale')
+      if (a.value===null) {
+        delete turn.feedback
+        delete turn.feedbackAt
+      } else {
+        if (a.value!=='多问' && a.value!=='少问') throw Error('invalid')
+        turn.feedback=a.value
+        turn.feedbackAt=now
+      }
+      break
+    }
+    case 'resetFeedback':
+      for (const turn of m.turns) {
+        delete turn.feedback
+        delete turn.feedbackAt
+      }
+      break
     case 'style':
       if (!['倾听','探索','简短'].includes(a.style)) throw Error('invalid')
       m.style=a.style
@@ -204,7 +283,7 @@ export function applyMind(m:Mind,a:MindAction,now:number) {
       m.quietUntil=now+24*hour
       break
     }
-    case 'clear': Object.assign(m,freshMind(),{version:m.version}); delete m.prompt; break
+    case 'clear': delete m.associations; Object.assign(m,freshMind(),{version:m.version}); delete m.prompt; break
     default: throw Error('invalid')
   }
   m.version++
