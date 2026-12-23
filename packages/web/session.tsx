@@ -1,15 +1,16 @@
 /// <reference types="vite/client" />
 import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState } from 'react'
-import type { CalendarBridge, Profile } from '../contracts/calendar.ts'
+import type { AuraBridge, Profile } from '../contracts/calendar.ts'
 import { connect } from '../../core/runtime/browser.ts'
 import { initialized } from '../../core/runtime/vault.ts'
-import { Calendar } from './main.tsx'
+import { Presence, Icon } from './presence.tsx'
+import { Aura } from './main.tsx'
 
 function Gate({ profile, select, enter }: {
   profile: Profile
   select: (value: Profile) => void
-  enter: (bridge: CalendarBridge) => void
+  enter: (bridge: AuraBridge) => void
 }) {
   const [setup, setSetup] = useState<boolean>()
   const [error, warn] = useState('')
@@ -21,7 +22,8 @@ function Gate({ profile, select, enter }: {
     return () => { alive.current = false }
   }, [profile])
   return <main className="gate">
-    <header><strong><i/>Aura</strong><span>浏览器模拟 · 已锁定</span></header>
+    <header><strong><Icon name="star"/>Aura</strong><span>本地加密 · 已锁定</span></header>
+    <Presence/>
     <section>
       <h1>{setup === undefined ? '正在检查档案' : setup ? '设置本地口令' : '解锁档案'}</h1>
       <div className="profiles">{(['A','B'] as const).map(id => <button key={id} disabled={busy}
@@ -72,7 +74,7 @@ export function OfflineStatus() {
 
 export function App() {
   const [profile, select] = useState<Profile>(sessionStorage.getItem('profile') === 'B' ? 'B' : 'A')
-  const [bridge, enter] = useState<CalendarBridge>()
+  const [bridge, enter] = useState<AuraBridge>()
   const [epoch, renew] = useState(0)
   function lock(next: Profile) {
     bridge?.close()
@@ -102,7 +104,7 @@ export function App() {
       window.removeEventListener('pagehide', leave)
     }
   }, [bridge, profile])
-  return bridge ? <Calendar bridge={bridge} profile={profile} switchTo={lock}/> :
+  return bridge ? <Aura bridge={bridge} profile={profile} switchTo={lock}/> :
     <Gate key={profile + epoch} profile={profile} select={next => { if (next !== profile) lock(next) }} enter={active => {
       sessionStorage.setItem('profile', profile)
       enter(active)
