@@ -3,6 +3,7 @@ import { applyChange, exact, validate } from '../components/calendar.ts'
 
 import { defaultCalendar, expand, DAY, onDate } from '../components/time.ts'
 import { library, pack, unpack, validateLibrary } from './backup.ts'
+import { applyAssistant, deadline, emptyAssistant, recordCheck } from '../components/assistant.ts'
 import { unlock } from './vault.ts'
 import { reconcileNotifications, schedule } from './notifications.ts'
 
@@ -18,8 +19,9 @@ type Store = Omit<Snapshot, 'history' | 'undo'> & {
 export async function connect(profile: Profile, password: string, setup = false, now = Date.now): Promise<CalendarBridge> {
   if (profile !== 'A' && profile !== 'B') throw Error('denied')
   const vault = await unlock<Store>(profile, password, () => ({
-    seq: 0, events: [], calendars:[defaultCalendar()], filters:[], trash:[], deliveries: {}, receipts: {}, registrations: {}, allowed: true, policy: 0, platform: 'Android'
+    assistant:emptyAssistant(), seq: 0, events: [], calendars:[defaultCalendar()], filters:[], trash:[], deliveries: {}, receipts: {}, registrations: {}, allowed: true, policy: 0, platform: 'Android'
   }), setup)
+  const checking = new Map<string,AbortController>()
   let closed = false
   let saving: Promise<void> | undefined
   async function run<T>(mode: 'readonly' | 'readwrite', work: (state: Store) => T) {
@@ -29,6 +31,7 @@ export async function connect(profile: Profile, password: string, setup = false,
       state.calendars ??= [defaultCalendar()]
       state.trash ??= []
       state.filters ??= []
+      state.assistant ??= emptyAssistant()
       return work(state)
     })
     if (closed) throw Error('denied')
@@ -37,7 +40,43 @@ export async function connect(profile: Profile, password: string, setup = false,
   let pending: (Preview & { seq: number; policy: number }) | undefined
 
   return {
+    async assist(input,version) {
+      const action = structuredClone(input)
+      let hash = ''
+      if (action.type==='collect') {
+        const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(action.text))
+        hash = Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
+      }
+      const stopped = await run('readwrite',({assistant:a})=>{
+        if (a.version!==version) throw Error('stale')
+        const watches = a.watches
+        applyAssistant(a,action,now(),hash)
+        return watches.filter(w=>!w.enabled || !a.watches.includes(w)).map(w=>w.id)
+      })
+      for (const id of stopped) checking.get(id)?.abort()
+    },
+    async check(id,scheduled=false) {
+      if (checking.has(id)) return false
+      const controller = new AbortController()
+      checking.set(id,controller)
+      try {
+        const {bulletin} = await import('./watch.ts')
+        const watch = await run('readonly',s=>s.assistant.watches.find(w=>w.id===id))
+        if (!watch?.enabled || (scheduled && watch.next>now()) || controller.signal.aborted) return false
+        const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])
+        const result = await bulletin(watch.url,signal).then(text=>deadline(text,now())).catch(()=>undefined)
+        if (closed || controller.signal.aborted) return false
+        await run('readwrite',({assistant:a})=>{
+          const current = a.watches.find(w=>w.id===id)
+          if (!current?.enabled || current.revision!==watch.revision) return
+          recordCheck(current,result,now())
+          a.version++
+        })
+        return true
+      } finally { checking.delete(id) }
+    },
     close() {
+      for (const controller of checking.values()) controller.abort()
       closed = true
       pending = undefined
       // Drain already queued draft writes only. No new calls can enter this session.
@@ -142,8 +181,8 @@ export async function connect(profile: Profile, password: string, setup = false,
         schedule(s,now())
       })
     },
-    read: () => run('readonly', ({ seq, events, deliveries, allowed, platform, receipts, recovery,calendars,trash,filters,previous }) =>
-      ({ seq, events, deliveries, allowed,calendars,trash,filters,undo:!!previous, platform: platform ?? 'Android', recovery,
+    read: () => run('readonly', ({ assistant, seq, events, deliveries, allowed, platform, receipts, recovery,calendars,trash,filters,previous }) =>
+      ({ assistant, seq, events, deliveries, allowed,calendars,trash,filters,undo:!!previous, platform: platform ?? 'Android', recovery,
         history: Object.values(receipts).sort((a,b) => b.seq - a.seq) })),
     saveDraft(input: Recovery) {
       if (closed) return Promise.reject(Error('denied'))

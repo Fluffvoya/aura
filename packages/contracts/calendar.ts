@@ -1,3 +1,4 @@
+import type { Assistant, Action } from './assistant.ts'
 export type Profile = 'A' | 'B'
 export type Rule = {
   frequency: 'daily' | 'workday' | 'weekly' | 'monthly' | 'yearly' | 'dates' | 'lunar'
@@ -93,6 +94,7 @@ export type Platform = 'Android' | 'iOS'
 export type Editor = Exclude<Change, {action: 'remove'}>
 export type Recovery = { key: string; change: Editor }
 export type Snapshot = Library & {
+  assistant: Assistant
   undo: boolean
   seq: number
   deliveries: Record<string, Delivery>
@@ -102,6 +104,8 @@ export type Snapshot = Library & {
   recovery?: Recovery
 }
 export interface CalendarBridge {
+  assist(action:Action,version:number):Promise<void>
+  check(id:string,scheduled?:boolean):Promise<boolean>
   manage(command: Management, seq: number): Promise<void>
   backup(password: string): Promise<string>
   inspect(payload: string, password: string): Promise<Library>
