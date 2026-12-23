@@ -13,6 +13,7 @@ export function Tools({data,manage,bridge}:{data:Snapshot;manage:(c:Management)=
   const [report,preview] = useState<ReturnType<typeof importICS>>()
   const [result,show] = useState('')
   const [password,secret] = useState('')
+  const [version,setVersion] = useState<number>()
   const [restore,stage] = useState('')
   const [alarms,toggle] = useState(false)
   const [message,notify] = useState('')
@@ -86,7 +87,7 @@ export function Tools({data,manage,bridge}:{data:Snapshot;manage:(c:Management)=
         <pre>{result}</pre><button className="primary" onClick={() => download('aura.ics',result,'text/calendar')}>下载 ICS</button></>}
     </section>
     <section><h2>加密备份</h2>
-      <p>包含日历、附件、例外、回收站和保存的筛选。恢复会覆盖本档案的日历数据并清空回执和草稿。旧设备可能重复提醒。</p>
+      <p>包含日历、附件、回收站、助理资料、任务、追踪和简报。恢复会覆盖备份所含模块，清空回执和草稿。网页追踪需重新授权。旧设备可能重复提醒。</p>
       <label>独立备份口令（至少 8 个字符）<input type="password" autoComplete="off" value={password} onChange={e => {secret(e.target.value);stage('')}}/></label>
       <button disabled={pending || password.length<8} onClick={async () => {
         wait(true)
@@ -103,11 +104,12 @@ export function Tools({data,manage,bridge}:{data:Snapshot;manage:(c:Management)=
           if (file.size > 61000000) throw Error()
           const payload = await file.text()
           const data = await bridge.inspect(payload,password)
-          stage(payload);notify('校验通过 · '+data.calendars.length+' 个日历 · '+data.events.length+' 项日程')
+          setVersion(data.assistant?.version)
+          stage(payload);notify('校验通过 · '+data.calendars.length+' 个日历 · '+data.events.length+' 项日程'+(data.assistant?' · '+data.assistant.notes.length+' 份资料 · '+data.assistant.tasks.length+' 个任务':' · 旧版，仅恢复日历'))
         } catch {notify('校验失败，请核对档案、口令和文件完整性。原数据未变。')} finally {wait(false)}
       }}/></label>
       {restore && <><label><input type="checkbox" checked={alarms} onChange={() => toggle(!alarms)}/>按当前权限重新登记提醒</label>
-        <button onClick={() => {if (confirm('覆盖当前档案的日历数据？此操作不能撤销。')) manage({type:'backup',payload:restore,password,reminders:alarms})}}>确认覆盖恢复</button></>}
+        <button onClick={() => {if (confirm('按校验结果覆盖当前档案？此操作不能撤销。')) manage({type:'backup',payload:restore,password,reminders:alarms,assistantVersion:version})}}>确认覆盖恢复</button></>}
     </section>
     {message && <aside role="status">{message}</aside>}
     <section><h2>回收站</h2>

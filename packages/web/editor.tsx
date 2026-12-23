@@ -1,3 +1,4 @@
+import type { Task } from '../contracts/assistant.ts'
 import type { CalendarSet, Details, Draft, Editor, Entry, Rule } from '../contracts/calendar.ts'
 import { dateOf, instant, onDate, plus, wall } from '../../core/components/time.ts'
 import { fields, unmapped } from '../../core/components/calendar.ts'
@@ -5,9 +6,10 @@ import { attachment, download } from './util.ts'
 import { useState } from 'react'
 
 const choices = {daily:'每天',workday:'工作日',weekly:'每周',monthly:'每月',yearly:'每年',dates:'指定日期',lunar:'农历每年'}
-const strings = {place:'地点',people:'参与人',tags:'标签',category:'分类（生日、纪念日等）',project:'项目',task:'关联任务',url:'链接',notes:'备注'}
+const strings = {place:'地点',people:'参与人',tags:'标签',category:'分类（生日、纪念日等）',project:'项目',url:'链接',notes:'备注'}
 const flags = {free:'显示为空闲',private:'私密',tentative:'暂定',silent:'静默提醒'}
-export function EventFields({d,editor,entry,calendars,update,preview}:{
+export function EventFields({d,editor,entry,calendars,update,preview,tasks}:{
+  tasks:Task[]
   d:Draft; editor:Editor; entry?:Entry; calendars:CalendarSet[]; update:(e:Editor)=>void; preview:boolean
 }) {
   const [warning,warn] = useState('')
@@ -115,6 +117,14 @@ export function EventFields({d,editor,entry,calendars,update,preview}:{
       <label>前后缓冲（分钟）<input type="number" min="0" max="1440" value={info.buffer ?? 0} onChange={e => details({buffer:+e.target.value})}/></label>
     </details>
     <details open={preview && !!info.place || undefined}><summary>地点、备注、关联与隐私</summary>
+      <label>关联任务<select value={info.task??''} onChange={e=>{
+        const task=tasks.find(t=>t.id===e.target.value)
+        details(task?{task:task.id,project:task.project}:{task:undefined})
+      }}>
+        <option value="">不关联</option>
+        {info.task && !tasks.some(t=>t.id===info.task) && <option value={info.task}>{info.task}（原关联）</option>}
+        {tasks.map(t=><option key={t.id} value={t.id}>{t.project} · {t.title}</option>)}
+      </select></label>
       {Object.entries(strings).map(([k,name]) => <label key={k}>{name}<input value={info[k as keyof typeof strings] ?? ''}
         onChange={e => details({[k]:e.target.value})}/></label>)}
       {Object.entries(flags).map(([k,name]) => <label key={k}><input type="checkbox" checked={!!info[k as keyof typeof flags]}
