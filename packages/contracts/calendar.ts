@@ -1,3 +1,4 @@
+import type { Mind, MindAction } from './mind.ts'
 import type { Assistant, Action, Evidence } from './assistant.ts'
 export type Profile = 'A' | 'B'
 export type Rule = {
@@ -94,6 +95,8 @@ export type Platform = 'Android' | 'iOS'
 export type Editor = Exclude<Change, {action: 'remove'}>
 export type Recovery = { key: string; change: Editor }
 export type Snapshot = Library & {
+  toolsPaused:boolean
+  mind: Mind
   assistant: Assistant
   undo: boolean
   seq: number
@@ -103,7 +106,9 @@ export type Snapshot = Library & {
   history: Receipt[]
   recovery?: Recovery
 }
-export interface CalendarBridge {
+export interface AuraBridge {
+  pauseTools(paused:boolean):Promise<void>
+  converse(action:MindAction,version:number):Promise<void>
   assist(action:Action,version:number):Promise<void>
   trial(url:string):Promise<Evidence|undefined>
   check(id:string,scheduled?:boolean):Promise<boolean>
@@ -122,3 +127,5 @@ export interface CalendarBridge {
   permission(allowed: boolean): Promise<void>
   close(): void
 }
+// Existing tool clients retain their original type name.
+export type CalendarBridge = AuraBridge
