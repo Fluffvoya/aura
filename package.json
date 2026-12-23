@@ -1,0 +1,26 @@
+{
+  "name": "aura",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite packages/web",
+    "build": "tsc --noEmit && vite build packages/web --base ./ && node packages/web/offline.mjs",
+    "preview": "vite preview packages/web --host 127.0.0.1 --strictPort",
+    "test": "node --test eval/mobile/*.test.ts"
+  },
+  "dependencies": {
+    "@js-temporal/polyfill": "^0.5.1",
+    "chinese-days": "^2.0.0",
+    "ical.js": "^2.2.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "fake-indexeddb": "^6.2.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.0"
+  }
+}
