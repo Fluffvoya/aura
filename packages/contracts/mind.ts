@@ -1,8 +1,10 @@
 export type Tone = '平静'|'喜悦'|'低落'|'紧张'|'疲惫'|'好奇'
 export type Style = '倾听'|'探索'|'简短'
+export type Volume = '轻'|'中'|'响'
+export type Feedback = '多问'|'少问'
 export type Turn = {
   id:string; at:number; text:string; reply:string; tone:Tone
-  source?:string; reason:string; style:Style; explicit:boolean
+  source?:string; reason:string; style:Style; explicit:boolean; volume?:Volume; feedback?:Feedback; feedbackAt?:number
 }
 export type Memory = {
   id:string; at:number; value:string; revision:number
@@ -11,10 +13,13 @@ export type Memory = {
 export type Mind = {
   version:number; turns:Turn[]; memories:Memory[]
   style:Style; initiative:boolean; quietUntil:number; lastPrompt:number
-  prompt?:{source:string; at:number}
+  associations?:boolean; prompt?:{source:string; at:number}
 }
 export type MindAction =
-  | { type:'say'; text:string; tone?:Tone; context?:string }
+  | { type:'say'; text:string; tone?:Tone; context?:string; volume?:Volume }
+  | { type:'associations'; enabled:boolean }
+  | { type:'feedback'; id:string; value:Feedback|null }
+  | { type:'resetFeedback' }
   | { type:'keep'|'forget'|'delete'|'pin'|'revisit'; id:string }
   | { type:'correct'; id:string; value:string }
   | { type:'style'; style:Style }
