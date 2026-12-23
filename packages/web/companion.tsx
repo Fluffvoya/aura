@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { feeling } from '../../core/components/mind.ts'
-import type { Mind, MindAction, Tone } from '../contracts/mind.ts'
+import { feeling, temperament } from '../../core/components/mind.ts'
+import type { Mind, MindAction, Tone, Volume } from '../contracts/mind.ts'
 import { Icon, Presence } from './presence.tsx'
 import { local } from './util.ts'
 
@@ -11,6 +11,52 @@ const tones:Tone[]=['平静','喜悦','好奇','紧张','低落','疲惫']
 const styles={倾听:'多留一点空间，少追问',探索:'适合一起梳理想法，适时追问',简短:'用短句回应，省去追问'}
 
 export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:Page)=>void;busy:boolean}) {
+  const recording=useRef<AbortController|null>(null)
+  const [level,meter]=useState<number>()
+  const [volume,attach]=useState<Volume>()
+  const [error,warn]=useState('')
+  function discard() {
+    recording.current?.abort()
+    recording.current=null
+    meter(undefined)
+    attach(undefined)
+    warn('')
+  }
+  useEffect(()=>{
+    window.addEventListener('blur',discard)
+    window.addEventListener('pagehide',discard)
+    document.addEventListener('visibilitychange',discard)
+    return ()=>{
+      window.removeEventListener('blur',discard)
+      window.removeEventListener('pagehide',discard)
+      document.removeEventListener('visibilitychange',discard)
+      discard()
+    }
+  },[page])
+  useEffect(()=>{
+    if (!volume) return
+    const expiry=setTimeout(()=>{attach(undefined);warn('音量预览已过期。')},60000)
+    return ()=>clearTimeout(expiry)
+  },[volume])
+  async function listen() {
+    if (!confirm('使用麦克风测量约 3 秒音量？仅在本机计算，不保存录音。预览后发送文字会一起保存音量等级。')) return
+    discard()
+    const controller=new AbortController()
+    recording.current=controller
+    meter(0)
+    try {
+      const {sampleVolume}=await import('./volume.ts')
+      const result=await sampleVolume(controller.signal,meter)
+      if (!controller.signal.aborted) attach(result)
+    } catch {
+      if (!controller.signal.aborted) warn('无法测量音量，请检查麦克风权限或继续打字。')
+    } finally {
+      if (recording.current===controller) {
+        recording.current=null
+        meter(undefined)
+      }
+    }
+  }
   const [input,type]=useState('')
   const [tone,setTone]=useState<Tone>()
   const [query,search]=useState('')
@@ -67,7 +113,8 @@ export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:P
       })}
     </div>
   }
-  if (page==='inner') return <div className="space">
+  const trait=page==='inner'?temperament(m):undefined
+  if (trait) return <div className="space">
     <h1>Aura 的内在</h1>
     <section>
       <div className="state"><Presence mood={state.name}/><div><small>此刻的回应状态</small><h2>{state.name}</h2>
@@ -87,6 +134,14 @@ export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:P
       <p>只回访你逐条允许的记忆。当地 9 点到 21 点，安静至少 4 小时后，最多每天一次、同一件事每周一次。仅在对话页显示。</p>
       {m.quietUntil>now && <p>暂停至 {stamp(m.quietUntil)}</p>}
       <button onClick={()=>go('memory')}>管理记忆与回访</button>
+    </section>
+    <section><h2>长期追问偏好 · {trait.tendency}</h2>
+      <p>在每条回复的详情里告诉我多问或少问。最近 14 个有反馈的日期中，每天按 UTC 取最后一次，共 {trait.days} 天。两种反馈相差至少 3 天时调整追问。简短模式优先。</p>
+      <button disabled={busy||!trait.days} onClick={()=>{if(confirm('移除所有追问反馈？')) act({type:'resetFeedback'})}}>重置追问反馈</button>
+    </section>
+    <section><h2>记忆联想</h2>
+      <label><input type="checkbox" disabled={busy} checked={!!m.associations} onChange={()=>act({type:'associations',enabled:!m.associations})}/> 允许离线近义联想</label>
+      <p>没有直接匹配时，在最近保存的 128 条记忆里尝试匹配近义词，例如散步和遛弯。只提示唯一候选。关闭后仍可按原词回忆。</p>
     </section>
     <section><h2>本地与隐私</h2>
       <p>采用离线规则，不联网生成回答。对话、记忆和相处偏好只保存在此浏览器的当前加密档案，不随工具备份导出。清除站点数据会永久丢失这些内容。</p>
@@ -111,13 +166,17 @@ export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:P
           const ref=m.memories.find(x=>x.id===t.source)
           return <article key={t.id}>
             <div className="mine">{t.text}</div>
-            <div className="turn-actions"><small>{stamp(t.at)} · {t.tone}</small>
+            <div className="turn-actions"><small>{stamp(t.at)} · {t.tone}{t.volume && ' · 音量'+t.volume}</small>
               <button disabled={busy} onClick={()=>saved?go('memory'):act({type:'keep',id:t.id})}>{saved?'已记住':'记住'}</button>
               <button disabled={busy} onClick={()=>forget(t.id)}>删除</button>
             </div>
             <div className="answer"><Icon name="star"/><div>{saved && t.reason==='等待明确确认'?'已经记下了。可以随时去「记忆」查看或修正。':t.reply}
               <details><summary>{ref?'为什么想起？':'回应依据'}</summary>
                 <p>{t.style} · {saved && t.reason==='等待明确确认'?'你已确认':t.reason} · {t.explicit?'手动标注':'本地规则'}</p>
+                {t.reason!=='已失效' && <div className="actions"><small>以后希望我</small>
+                  {(['多问','少问'] as const).map(value=><button key={value} type="button" disabled={busy} aria-pressed={t.feedback===value}
+                    onClick={()=>act({type:'feedback',id:t.id,value:t.feedback===value?null:value})}>{t.feedback===value?'撤回':''}{value}</button>)}
+                </div>}
                 {ref && <button onClick={()=>go('memory')}>{ref.kind} · {ref.value} ›</button>}
               </details>
             </div></div>
@@ -133,8 +192,8 @@ export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:P
     </section>}
     <form className="composer" onSubmit={e=>{
       e.preventDefault()
-      if (!input.trim()||busy) return
-      act({type:'say',text:input,tone,context:source?.id},()=>{type('');setTone(undefined);focus('')})
+      if (!input.trim()||busy||level!==undefined) return
+      act({type:'say',text:input,tone,volume,context:source?.id},()=>{discard();type('');setTone(undefined);focus('')})
     }}>
       {source && <button type="button" className="quote" onClick={()=>focus('')}>引用 · {source.value} ×</button>}
       <textarea ref={area} rows={2} maxLength={2000} aria-label="和 Aura 说话" placeholder="和 Aura 说点什么…" value={input} readOnly={busy}
@@ -144,9 +203,13 @@ export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:P
             e.currentTarget.form?.requestSubmit()
           }
         }}/>
+      {error && <small role="alert">{error}</small>}
+      {level!==undefined && <label>正在请求或测量音量 <meter min={0} max={.2} value={level}/></label>}
+      {volume && <small role="status">一分钟内发送将附带音量「{volume}」 · 轻声时减少追问 · 不保存录音</small>}
       <div className="compose-actions"><select aria-label="标注我的感受" value={tone??''} onChange={e=>setTone(e.target.value as Tone||undefined)}>
         <option value="">我的感受 · 自动</option>{tones.map(t=><option key={t}>{t}</option>)}</select>
-        <button type="submit" className="send" aria-label="发送" disabled={!input.trim()||busy}><Icon name="send"/></button></div>
+        <button type="button" disabled={busy} onClick={level!==undefined||volume?discard:listen}>{level!==undefined?'取消':volume?'移除音量':'测音量'}</button>
+        <button type="submit" className="send" aria-label="发送" disabled={!input.trim()||busy||level!==undefined}><Icon name="send"/></button></div>
     </form>
     <small className="privacy">本地加密 · 离线规则回应 · 点「记住」才加入长期记忆</small>
   </div>
