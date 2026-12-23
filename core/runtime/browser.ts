@@ -3,7 +3,9 @@ import { applyChange, exact, validate } from '../components/calendar.ts'
 
 import { defaultCalendar, expand, DAY, onDate } from '../components/time.ts'
 import { library, pack, unpack, validateLibrary } from './backup.ts'
-import { applyAssistant, deadline, emptyAssistant, recordCheck } from '../components/assistant.ts'
+import { applyAssistant, deadline, emptyAssistant, recordCheck, watchURL } from '../components/assistant.ts'
+import { generateBrief } from '../components/brief.ts'
+import { restoreAssistant, textHash } from './assistantBackup.ts'
 import { unlock } from './vault.ts'
 import { reconcileNotifications, schedule } from './notifications.ts'
 
@@ -44,8 +46,7 @@ export async function connect(profile: Profile, password: string, setup = false,
       const action = structuredClone(input)
       let hash = ''
       if (action.type==='collect') {
-        const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(action.text))
-        hash = Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
+        hash = await textHash(action.text)
       }
       const stopped = await run('readwrite',({assistant:a})=>{
         if (a.version!==version) throw Error('stale')
@@ -54,6 +55,20 @@ export async function connect(profile: Profile, password: string, setup = false,
         return watches.filter(w=>!w.enabled || !a.watches.includes(w)).map(w=>w.id)
       })
       for (const id of stopped) checking.get(id)?.abort()
+    },
+    async trial(input) {
+      const url=watchURL(input)
+      const {bulletin}=await import('./watch.ts')
+      if (closed) throw Error('denied')
+      const key=crypto.randomUUID()
+      const controller=new AbortController()
+      checking.set(key,controller)
+      try {
+        const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])
+        const text=await bulletin(url,signal)
+        if (closed || signal.aborted) throw Error('denied')
+        return deadline(text,now())
+      } finally { checking.delete(key) }
     },
     async check(id,scheduled=false) {
       if (checking.has(id)) return false
@@ -84,8 +99,13 @@ export async function connect(profile: Profile, password: string, setup = false,
       else vault.close()
     },
     async backup(password) {
-      const data = await run('readonly',library)
-      validateLibrary(data)
+      const data = await run('readonly',s=>{
+        const calendar=library(s)
+        validateLibrary(calendar)
+        const assistant=structuredClone(s.assistant)
+        for (const w of assistant.watches) { w.enabled=false; w.revision=0 }
+        return {...calendar,assistant}
+      })
       const payload = await pack(data,profile,password)
       if (closed) throw Error('denied')
       return payload
@@ -94,6 +114,12 @@ export async function connect(profile: Profile, password: string, setup = false,
       if (closed) throw Error('denied')
       const parsed = await unpack(payload,profile,password)
       if (closed) throw Error('denied')
+      if (parsed.assistant) {
+        const input=parsed.assistant
+        parsed.assistant=await run('readonly',s=>({
+          ...restoreAssistant(input,s.assistant),version:s.assistant.version
+        }))
+      }
       return parsed
     },
     async manage(input,seq) {
@@ -162,7 +188,12 @@ export async function connect(profile: Profile, password: string, setup = false,
             break
           }
           case 'backup':
-            Object.assign(s,restored)
+            if (!restored) throw Error('backup')
+            if (restored.assistant) {
+              if (command.assistantVersion!==undefined && command.assistantVersion!==s.assistant.version) throw Error('stale')
+              s.assistant=restoreAssistant(restored.assistant,s.assistant)
+            }
+            Object.assign(s,library(restored))
             s.policy++
             s.deliveries = {}
             s.registrations = {}
@@ -180,6 +211,7 @@ export async function connect(profile: Profile, password: string, setup = false,
         s.seq++
         schedule(s,now())
       })
+      if (restored?.assistant) for (const controller of checking.values()) controller.abort()
     },
     read: () => run('readonly', ({ assistant, seq, events, deliveries, allowed, platform, receipts, recovery,calendars,trash,filters,previous }) =>
       ({ assistant, seq, events, deliveries, allowed,calendars,trash,filters,undo:!!previous, platform: platform ?? 'Android', recovery,
@@ -282,6 +314,6 @@ export async function connect(profile: Profile, password: string, setup = false,
         for (const d of Object.values(s.deliveries)) { d.state = 'pending'; delete d.token }
       })
     },
-    reconcile: () => run('readwrite', s => { schedule(s, now()); reconcileNotifications(s, now()) })
+    reconcile: () => run('readwrite', s => { schedule(s, now()); reconcileNotifications(s, now()); generateBrief(s.assistant,now()) })
   }
 }

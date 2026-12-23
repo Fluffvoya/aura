@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { IDBFactory } from 'fake-indexeddb'
+import { library, pack } from '../../core/runtime/backup.ts'
 import { connect } from '../../core/runtime/browser.ts'
 import { deadline } from '../../core/components/assistant.ts'
 import { afternoon, blocks } from '../../core/components/planning.ts'
@@ -117,3 +118,139 @@ for (const platform of ['iOS','Android'] as const) {
     other.close()
   })
 }
+
+test('Friday brief catches up once, keeps evidence cursors and read state across restart',async t=>{
+  let clock=+new Date(2026,4,4,8)
+  const a=await connect('A',password,true,()=>clock)
+  const read=async()=> (await a.read()).assistant
+  await a.assist(collect,0)
+  const note=(await read()).notes[0].id
+  await a.assist({type:'watch',note,url,hour:9},1)
+  await a.assist({type:'digest',day:5,hour:18,enabled:true},2)
+  const id=(await read()).watches[0].id
+  let day=12
+  t.mock.method(globalThis,'fetch',async()=>response('报名截止 2026年5月'+day+'日'))
+  await a.check(id)
+  clock=+new Date(2026,4,6,9)
+  day=10
+  await a.check(id)
+  await a.reconcile()
+  assert.equal((await read()).briefs,undefined)
+  const planned=+new Date(2026,4,8,18)
+  assert.equal((await read()).digest?.next,planned)
+  clock=planned+3600000
+  await Promise.all([a.reconcile(),a.reconcile()])
+  const snapshot=await read()
+  assert.equal(snapshot.briefs?.length,1)
+  assert.equal(snapshot.briefs![0].changes[0].count,1)
+  assert.deepEqual(snapshot.briefs![0].gaps,[id])
+  await a.assist({type:'read',planned},snapshot.version)
+  a.close()
+  clock=+new Date(2026,4,25,11)
+  const b=await connect('A',password,false,()=>clock)
+  await b.reconcile()
+  const reports=(await b.read()).assistant.briefs!
+  assert.equal(reports.length,2)
+  assert.equal(reports[0].changes[0].count,0)
+  assert.equal(reports[0].read,false)
+  assert.equal(reports[1].read,true)
+  b.close()
+})
+
+test('full archive preserves task links, requires fresh grants and honors local erasure',async t=>{
+  const {a,id,note}=await seed()
+  await a.assist({type:'task',task:{note,project:'循迹车',title:'提交',minutes:60,due:'2026-05-12'}},2)
+  const task=(await a.read()).assistant.tasks[0]
+  await write(a,{action:'create',draft:afternoon(await a.read(),task,'2026-05-09',60,now)!})
+  t.mock.method(globalThis,'fetch',async()=>response('截止 2026年5月10日'))
+  await a.check(id)
+  const payload=await a.backup(password)
+  assert.ok(!payload.includes('群公告'))
+  const preview=await a.inspect(payload,password)
+  assert.equal(preview.assistant?.watches[0].enabled,false)
+  const command={type:'backup' as const,payload,password,reminders:false}
+  await a.assist({type:'due',id:task.id,due:'2026-05-09'},4)
+  await assert.rejects(a.manage({...command,assistantVersion:4},1),/stale/)
+  await a.manage({...command,assistantVersion:5},1)
+  const state=await a.read()
+  assert.equal(state.assistant.tasks[0].due,'2026-05-12')
+  assert.equal(blocks(state,task,now).minutes,60)
+  assert.equal(state.assistant.watches[0].baseline?.date,'2026-05-10')
+  assert.equal(await a.check(id),false)
+  await a.assist({type:'erase',id:note},state.assistant.version)
+  assert.deepEqual((await a.inspect(payload,password)).assistant?.notes,[])
+  await a.manage(command,2)
+  const restored=(await a.read()).assistant
+  assert.deepEqual(restored.texts,{})
+  assert.equal(restored.tasks[0].note,'')
+  assert.equal(restored.watches.length,0)
+  a.close()
+})
+
+test('optional stop condition withdraws the grant and leaves scheduled blocks intact',async()=>{
+  const a=await connect('A',password,true,()=>now)
+  await a.assist(collect,0)
+  const note=(await a.read()).assistant.notes[0].id
+  await a.assist({type:'task',task:{note,project:'循迹车',title:'提交',minutes:60,due:'2026-05-12'}},1)
+  const task=(await a.read()).assistant.tasks[0]
+  await a.assist({type:'watch',note,url,hour:9,stopTask:task.id},2)
+  await write(a,{action:'create',draft:afternoon(await a.read(),task,'2026-05-09',60,now)!})
+  await a.assist({type:'status',id:task.id,status:'完成'},3)
+  const state=await a.read()
+  assert.equal(state.assistant.watches[0].enabled,false)
+  assert.equal(blocks(state,task,now).minutes,60)
+  a.close()
+})
+
+test('trial is one-shot and validates URL before fetching',async t=>{
+  const a=await connect('A',password,true,()=>now)
+  const request=t.mock.method(globalThis,'fetch',async()=>response('报名截止 2026年5月12日'))
+  for (const target of ['http://example.org/','https://user@example.org/','file:///contest']) {
+    await assert.rejects(a.trial(target),/invalid/)
+  }
+  assert.equal((await a.trial(url))?.date,'2026-05-12')
+  assert.equal(request.mock.callCount(),1)
+  const state=await a.read()
+  assert.equal(state.assistant.watches.length,0)
+  assert.equal(state.assistant.version,0)
+  a.close()
+})
+
+test('legacy archives leave sources intact and invalid source hashes block replacement',async()=>{
+  const {a}=await seed()
+  const data=await a.read()
+  const calendar=library(data)
+  const payload=await pack(calendar,'A',password)
+  const command={type:'backup' as const,password,payload,reminders:false}
+  await a.manage(command,0)
+  const assistant=data.assistant
+  assistant.texts[assistant.notes[0].hash]='替换后的内容'
+  const invalid=await pack({...calendar,assistant},'A',password)
+  await assert.rejects(a.manage({...command,payload:invalid},1),/backup/)
+  const restored=await a.read()
+  assert.equal(restored.seq,1)
+  assert.equal(restored.assistant.texts[assistant.notes[0].hash],collect.text)
+  a.close()
+})
+
+test('dependencies reject cycles, recurring tasks keep independent progress and spawn only once',async()=>{
+  const a=await connect('A',password,true,()=>now)
+  const task={note:'',title:'提交',project:'循迹车',due:'2026-05-12',minutes:60}
+  await a.assist({type:'task',task},0)
+  await a.assist({type:'task',task:{...task,title:'复核'}},1)
+  const [review,submit]=(await a.read()).assistant.tasks
+  const options={owner:'小陈',priority:'高' as const,follow:'',outcome:'收到回执',requires:[review.id],
+    checklist:[{text:'提交材料',done:true}],repeat:'fixed' as const,days:7}
+  await a.assist({type:'options',id:submit.id,options},2)
+  await assert.rejects(a.assist({type:'options',id:review.id,options:{...options,requires:[submit.id]}},3),/cycle/)
+  await a.assist({type:'status',id:submit.id,status:'完成'},3)
+  await a.assist({type:'status',id:submit.id,status:'待办'},4)
+  await a.assist({type:'status',id:submit.id,status:'完成'},5)
+  const tasks=(await a.read()).assistant.tasks
+  assert.equal(tasks.length,3)
+  assert.equal(tasks[0].due,'2026-05-19')
+  assert.equal(tasks[0].options?.checklist[0].done,false)
+  assert.equal(tasks[2].options?.checklist[0].done,true)
+  assert.equal(tasks[2].successor,tasks[0].id)
+  a.close()
+})

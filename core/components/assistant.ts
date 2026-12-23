@@ -1,4 +1,6 @@
 import type { Action, Assistant, Evidence, Watch } from '../../packages/contracts/assistant.ts'
+import { forgetSource, nextBrief } from './brief.ts'
+import { repeatTask, validateTasks } from './tasks.ts'
 import { validDate } from './calendar.ts'
 
 export const emptyAssistant = ():Assistant => ({version:0,notes:[],texts:{},tasks:[],watches:[]})
@@ -11,9 +13,44 @@ function projects(names:string[]) {
   return [...new Set(names.map(name=>field(name,60)))]
 }
 
+export function watchURL(input:string) {
+  try {
+    const url=new URL(field(input,2048))
+    if (url.protocol!=='https:' || url.username || url.password || url.hash || url.href.length>8192) throw Error()
+    return url.href
+  } catch { throw Error('invalid') }
+}
+
 export function applyAssistant(a:Assistant, action:Action, now:number, hash:string) {
   const id = crypto.randomUUID()
   switch(action.type) {
+    case 'digest': {
+      const {day,hour,enabled}=action
+      if (typeof enabled!=='boolean') throw Error('invalid')
+      if (enabled) a.digest={day,hour,next:nextBrief(now,day,hour)}
+      else delete a.digest
+      break
+    }
+    case 'read': {
+      const brief=a.briefs?.find(b=>b.planned===action.planned)
+      if (!brief) throw Error('stale')
+      brief.read=true
+      break
+    }
+    case 'options': {
+      const task=a.tasks.find(t=>t.id===action.id)
+      if (!task || !action.options) throw Error('invalid')
+      task.options=action.options
+      validateTasks(a.tasks)
+      break
+    }
+    case 'due': {
+      const task=a.tasks.find(t=>t.id===action.id)
+      if (!task || (action.due!==''&&!validDate(action.due))) throw Error('invalid')
+      if (!action.due && task.options?.repeat==='fixed') throw Error('invalid')
+      task.due=action.due
+      break
+    }
     case 'collect':
       field(action.text,100000)
       a.texts[hash] = action.text
@@ -24,10 +61,9 @@ export function applyAssistant(a:Assistant, action:Action, now:number, hash:stri
       if (!note) throw Error('stale')
       if (action.type==='file') note.projects = projects(action.projects)
       else {
-        a.notes = a.notes.filter(n=>n!==note)
-        if (!a.notes.some(n=>n.hash===note.hash)) delete a.texts[note.hash]
-        a.watches = a.watches.filter(w=>w.note!==note.id)
-        for (const task of a.tasks) if (task.note===note.id) task.note=''
+        a.erased??=[]
+        a.erased.push(note.id)
+        forgetSource(a,note.id)
       }
       break
     }
@@ -41,21 +77,41 @@ export function applyAssistant(a:Assistant, action:Action, now:number, hash:stri
     case 'status': {
       const task = a.tasks.find(t=>t.id===action.id)
       if (!task || !['待办','进行中','等待','完成','取消'].includes(action.status)) throw Error('invalid')
+      if (task.status!=='完成' && action.status==='完成') repeatTask(a.tasks,task,now)
       task.status = action.status
+      if (task.status==='完成') for (const w of a.watches) {
+        if (w.enabled && w.stopTask===task.id) {
+          w.enabled=false
+          w.revision++
+          w.seen=w.changes.length
+        }
+      }
       break
     }
     case 'watch': {
       const {hour,note} = action
-      const url = new URL(field(action.url,2048))
-      if (url.protocol!=='https:' || url.username || url.password || url.hash ||
-        !Number.isInteger(hour) || hour<0 || hour>23 || !a.notes.some(n=>n.id===note)) throw Error('invalid')
-      if (a.watches.some(w=>w.note===note && w.url===url.href)) throw Error('invalid')
-      a.watches.unshift({id,note,url:url.href,hour,enabled:true,revision:0,next:now,failures:0,changes:[]})
+      const url = watchURL(action.url)
+      if (!Number.isInteger(hour) || hour<0 || hour>23 || !a.notes.some(n=>n.id===note)) throw Error('invalid')
+      if (a.watches.some(w=>w.note===note && w.url===url)) throw Error('invalid')
+      const stopTask=action.stopTask
+      if (stopTask!==undefined && !a.tasks.some(t=>t.id===stopTask && t.note===note && !['完成','取消'].includes(t.status))) throw Error('invalid')
+      a.watches.unshift({id,note,url,hour,stopTask,enabled:true,revision:0,next:now,failures:0,changes:[]})
+      break
+    }
+    case 'ack': {
+      const w=a.watches.find(w=>w.id===action.id)
+      if (!w) throw Error('stale')
+      w.seen=w.changes.length
       break
     }
     case 'enable': {
       const watch = a.watches.find(w=>w.id===action.id)
       if (!watch || typeof action.enabled!=='boolean') throw Error('invalid')
+      if (action.enabled) {
+        if (a.tasks.some(t=>t.id===watch.stopTask && t.status==='完成')) throw Error('invalid')
+        watch.resumed=now
+      }
+      watch.seen=watch.changes.length
       watch.enabled = action.enabled
       watch.revision++
       watch.next = now

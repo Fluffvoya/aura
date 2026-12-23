@@ -1,4 +1,4 @@
-import type { Assistant, Action } from './assistant.ts'
+import type { Assistant, Action, Evidence } from './assistant.ts'
 export type Profile = 'A' | 'B'
 export type Rule = {
   frequency: 'daily' | 'workday' | 'weekly' | 'monthly' | 'yearly' | 'dates' | 'lunar'
@@ -64,7 +64,7 @@ export type Management =
   | { type: 'alarm'; id: string; minutes: number }
   | { type: 'undo' }
   | { type: 'import'; text: string; source: string; calendar: string }
-  | { type: 'backup'; payload: string; password: string; reminders: boolean }
+  | { type: 'backup'; payload: string; password: string; reminders: boolean; assistantVersion?:number }
 export type Preview = {
   operationId: string
   previewId: string
@@ -105,10 +105,11 @@ export type Snapshot = Library & {
 }
 export interface CalendarBridge {
   assist(action:Action,version:number):Promise<void>
+  trial(url:string):Promise<Evidence|undefined>
   check(id:string,scheduled?:boolean):Promise<boolean>
   manage(command: Management, seq: number): Promise<void>
   backup(password: string): Promise<string>
-  inspect(payload: string, password: string): Promise<Library>
+  inspect(payload: string, password: string): Promise<Library & {assistant?:Assistant}>
   saveDraft(recovery: Recovery): Promise<void>
   discard(key: string): Promise<void>
   platform(value: Platform): Promise<void>

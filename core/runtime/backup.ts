@@ -1,3 +1,6 @@
+import { validateAssistant } from './assistantBackup.ts'
+import type { Assistant } from '../../packages/contracts/assistant.ts'
+type Archive = Library & { assistant?:Assistant }
 import { checkDraft, exact, fields, validDate, validZone } from '../components/calendar.ts'
 import type { Library, Profile } from '../../packages/contracts/calendar.ts'
 
@@ -55,14 +58,14 @@ async function key(password: string, salt: Uint8Array<ArrayBuffer>) {
     {name:'AES-GCM',length:256},false,['encrypt','decrypt'])
 }
 const context = (profile: Profile) => encoder.encode('aura-backup:1:'+profile)
-export async function pack(data: Library, profile: Profile, password: string) {
+export async function pack(data: Archive, profile: Profile, password: string) {
   const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12))
   const body = encoder.encode(JSON.stringify(data))
   if (body.length > 45000000) throw Error('range')
   const ciphertext = await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:context(profile)},await key(password,salt),body)
   return JSON.stringify({version:1,salt:encode(salt),iv:encode(iv),body:encode(new Uint8Array(ciphertext))})
 }
-export async function unpack(payload: string, profile: Profile, password: string): Promise<Library> {
+export async function unpack(payload: string, profile: Profile, password: string): Promise<Archive> {
   try {
     if (payload.length > 61000000) throw Error()
     const raw = JSON.parse(payload)
@@ -70,7 +73,9 @@ export async function unpack(payload: string, profile: Profile, password: string
     const bytes = await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(raw.iv),additionalData:context(profile)},
       await key(password,decode(raw.salt)),decode(raw.body))
     const data = JSON.parse(new TextDecoder().decode(bytes))
-    validateLibrary(data)
+    const {assistant,...calendar}=data
+    validateLibrary(calendar)
+    if (assistant!==undefined) await validateAssistant(assistant)
     return data
   } catch { throw Error('backup') }
 }
