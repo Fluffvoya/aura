@@ -33,6 +33,16 @@ test('food requests preserve polarity and use the same topic as preference corre
   assert.ok('error' in forgetRequest(m,'忘记我爱喝咖啡')!)
 })
 
+test('a pet can be identified by either role spelling without matching a name fragment',()=>{
+  const m=conversation('我的猫咪叫豆包','我的狗叫豆包')
+  const cat=m.memories.find(item=>item.value==='我的猫咪叫豆包')
+  assert.deepEqual(forgetRequest(m,'忘记我家猫豆包'),{item:cat})
+  for (const text of ['忘掉豆包','忘掉猫豆','忘记我的猫咪豆包子']) {
+    const result=forgetRequest(m,text)
+    assert.ok(result && 'error' in result)
+  }
+})
+
 test('ordinary forgetfulness, questions and negation stay in conversation',()=>{
   const m=conversation('我喜欢咖啡')
   for (const text of ['我忘记带钥匙了','忘记带钥匙了','忘记了','别忘记我喜欢咖啡','我想忘掉过去',

@@ -1,5 +1,5 @@
 import type {Memory,Mind} from '../../packages/contracts/mind.ts'
-import {goal,preferenceTopic,negativePreference,relation,topicKey} from './conversation.ts'
+import {goal,preferenceTopic,negativePreference,relation,topicKey,mention} from './conversation.ts'
 import {eventOccurrence} from './continuity.ts'
 
 
@@ -12,7 +12,9 @@ function matches(item:Memory,target:string) {
     case '称呼': return target==='我的名字' || target==='我的称呼' || item.value==='我叫'+target
     case '关系': {
       const who=relation(item.value)
-      return !!who && (target===who.person || target===who.role+who.person || target==='我的'+who.role+who.person)
+      if (!who) return false
+      const match=mention(target,who)
+      return !!match?.subject && !match.rest
     }
     case '偏好': {
       const topic=preferenceTopic(item.value)
