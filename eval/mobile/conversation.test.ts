@@ -200,6 +200,38 @@ test('only the model writes proactive greetings, once per prompt',async t=>{
   a.close()
 })
 
+test('a delivered check-in needs fresh evidence after the cooldown, even across restarts',async t=>{
+  globalThis.indexedDB=new IDBFactory()
+  let now=start
+  const open=()=>connect('local',undefined,false,()=>now)
+  let a=await open()
+  t.after(()=>a.close())
+  const requests:string[]=[]
+  t.mock.method(globalThis,'fetch',async(_url:string,opts:RequestInit)=>{
+    requests.push(String(opts.body))
+    return Response.json({choices:[{message:{content:'最近怎么样？'}}]})
+  })
+  await a.configureModel({base:'http://localhost/v1',model:'test',history:true,memory:true,contextual:true,enabled:true},0)
+  await a.converse({type:'say',text:'最近在找工作'},1)
+  async function check(d:number) {
+    now=start+d*day
+    await a.reconcile()
+    await a.followUp((await a.read()).mind.version,new AbortController().signal)
+    return (await a.read()).mind.prompt?.text
+  }
+  assert.ok(await check(1))
+  a.close()
+  a=await open()
+  assert.equal(await check(9),undefined)
+  assert.equal(requests.length,2)
+  await a.converse({type:'say',text:'今天投了五家公司'},(await a.read()).mind.version)
+  assert.ok(await check(10))
+  assert.match(requests.at(-1)!,/投了五家公司/)
+  const m=(await a.read()).mind
+  await a.converse({type:'delete',id:m.turns.at(-1)!.id},m.version)
+  assert.equal(await check(18),undefined)
+})
+
 test('default initiative skips names and follows up on an upcoming event',()=>{
   const m=freshMind()
   say(m,'我叫小林')
@@ -351,6 +383,7 @@ test('Aura can skip a check-in without leaking control text or retrying',async t
   for(let i=0;i<2;i++) await a.followUp(mind.version,new AbortController().signal)
   assert.equal(calls,2)
   assert.equal((await a.read()).mind.prompt?.text,undefined)
+  assert.equal((await a.read()).mind.memories[0].greetedThrough,undefined)
   a.close()
 })
 

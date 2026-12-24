@@ -301,7 +301,10 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
   if (allowed) {
     const blocked=blockedTopics(m)
     for (const item of m.memories) if (covers(boundaryKey(allowed),item) &&
-        !blocked.some(topic=>covers(topic,item))) delete item.declined
+        item.declined && !blocked.some(topic=>covers(topic,item))) {
+      delete item.declined
+      delete item.greetedThrough
+    }
   }
   delete m.prompt
 }
@@ -311,6 +314,7 @@ export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) 
     case 'revisit': {
       const item=m.memories.find(x=>x.id===a.id)
       if (!item || typeof a.enabled!=='boolean') throw Error('invalid')
+      if (a.enabled && item.declined) delete item.greetedThrough
       item.declined=!a.enabled
       if (!a.enabled && m.prompt?.source===item.id) delete m.prompt
       break
@@ -405,6 +409,7 @@ export function reflect(m:Mind,now:number) {
   if (local<9 || local>=21 || now<m.quietUntil || now-m.lastPrompt<24*hour ||
     now-(m.turns.at(-1)?.at??0)<4*hour || m.prompt) return
   const item=m.memories.filter(x=>!x.declined && !x.closed && !x.paused && x.kind!=='称呼' && x.kind!=='关系' && !privateMessage(x.value) &&
+    (x.greetedThrough===undefined || x.at>x.greetedThrough) &&
     (!goal(x.value) || now-x.at<14*24*hour) &&
     now-x.at>=24*hour&&(!x.asked||now-x.asked>=7*24*hour) &&
     (!upcoming.test(x.value) || now-x.at<72*hour && x.asked===undefined))
