@@ -240,7 +240,7 @@ function unlink(m:Mind,id:string) {
 export function appendTurn(m:Mind,turn:Turn,context?:string) {
   // Keep the visible question with its answer. It shares the original source's lifetime.
   if (m.prompt?.text && m.prompt.source===turn.source && canGreet(m,turn.at)) turn.greeting=m.prompt.text
-  const fact=personalFact(m,turn.text)
+  const fact=turn.local || turn.tool?undefined:personalFact(m,turn.text)
   const link=!turn.local && !turn.tool && continuation(m,turn.text,turn.at,context)
   if (link && (!turn.source || link.item.id===turn.source)) {
     // Local continuity is independent of permission to send evidence to a provider.
@@ -273,7 +273,7 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
   }
   const person=fact?.kind==='关系' && relation(fact.value)
   const life=fact?.kind==='经历' && lifeGoal(fact.value)
-  const duplicate=fact && m.memories.some(x=>{
+  const duplicate=fact && m.memories.find(x=>{
     if (x.closed || life && turn.at-x.at>eventWindow) return false
     if (life && x.kind==='经历' && lifeGoal(x.value)===life &&
         (life!=='养宠物' || petSpecies(x.value)===petSpecies(fact.value))) return true
@@ -281,6 +281,9 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
     const prior=person && x.kind==='关系' && relation(x.value)
     return person && prior && person.person===prior.person && person.role===prior.role
   })
+  // Repeating a fact is not a new milestone, but its reply still depends on
+  // the source. Keep it out of ordinary history and invalidate it on removal.
+  if (duplicate && !link && !turn.source) turn.source=duplicate.id
   if (!link && fact && !duplicate) {
     const topic=fact.kind==='偏好' && preferenceKey(fact.value)
     const replaced=m.memories.filter(x=>fact.kind==='称呼'?x.kind==='称呼':
