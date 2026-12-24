@@ -1,6 +1,6 @@
 import type { Mind, MindAction, Tone, Memory, Turn } from '../../packages/contracts/mind.ts'
 
-import { mention, canGreet, greetingTime, greetingReceipt, allowedTopic, declinedTopic, invitationReply, asksName, asksPreference, personalFact, preferenceTopic, privateMessage, upcoming, goal, relation } from './conversation.ts'
+import { mention, canGreet, greetingTime, greetingReceipt, allowedTopic, declinedTopic, invitationReply, asksName, preferenceQuestion, negativePreference, personalFact, preferenceTopic, privateMessage, upcoming, goal, relation } from './conversation.ts'
 
 import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
@@ -124,9 +124,10 @@ function retrieve(m:Mind,text:string,now:number) {
   // request to disclose the user's timeline, even when words overlap.
   if (/^(?:听说|据说|如果|假如|要是|比如|假设)|^(?:最近|今天|昨天)?(?:我(?:的)?|一位|一个)?(?:朋友|同事|同学|室友|别人|他|她|小伙伴|姐姐|哥哥|爸爸|妈妈)/.test(text)) return null
   const recall=/记得|之前|上次|当时/.test(text)
-  const topics=lifeCues(text)
+  const ask=preferenceQuestion(text)
+  const topics=ask?[]:lifeCues(text)
   if (topics.length>1) return null
-  const active=m.memories.filter(item=>{
+  const active=ask?[]:m.memories.filter(item=>{
     const key=!item.closed && item.kind==='经历' && goal(item.value)
     if (key && lifeGoal(item.value) && !recall && (now<item.at || now-item.at>eventWindow)) return false
     return key && (text.includes(key) || topics.includes(key)) &&
@@ -137,12 +138,14 @@ function retrieve(m:Mind,text:string,now:number) {
   const cues=topicGroups(text)
   const related=cues.length===1?cues[0]:undefined
   const name=asksName.test(text)
-  const preference=asksPreference.test(text)
-  const specific=!preference && text.match(/^(?:你还记得)?我(?:现在)?(?:还|不再|不)?喜欢(.+?)吗[？?。]*$/)?.[1]
+  const specific=ask?.specific
+  const preference=ask && !specific
   const general=/^(你)?(都)?(还)?记得(我|什么|哪些|我说过什么)?[吗呢呀？?。 ]*$/.test(text)
   let best:Memory|undefined, high=0, tied=false
   for (const [index,item] of m.memories.entries()) {
-    if (preference && /不喜欢|不再喜欢|讨厌|不(?:再)?(?:爱吃|爱喝|偏好|习惯)/.test(item.value)) continue
+    if (ask && item.kind!=='偏好') continue
+    if (ask && !specific && (negativePreference(item.value)!==ask.negative ||
+        ask.action && !preferenceTopic(item.value)?.startsWith(ask.action))) continue
     const life=item.kind==='经历' && lifeGoal(item.value)
     if (life && !general && (!recall || !topics.includes(life) ||
         life==='养宠物' && !samePet(item.value,text))) continue
@@ -164,11 +167,11 @@ function retrieve(m:Mind,text:string,now:number) {
   }
   // A tied topic is not a miss: don't fall back to a looser synonym or greeting.
   if (tied && !general && !name && !preference) return null
-  if (!best && !specific && recall) {
+  if (!best && !ask && recall) {
     const hits=m.memories.filter(item=>item.updates && (lifeGoal(item.value)!=='养宠物' || samePet(item.value,text)) && detail(m,item,text))
     if (hits.length) return hits.length===1?hits[0]:null
   }
-  return best??(specific?null:undefined)
+  return best??(ask?null:undefined)
 }
 
 export function prepareTurn(m:Mind,action:Extract<MindAction,{type:'say'}>,now:number):Turn {

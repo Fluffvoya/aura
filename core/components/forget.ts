@@ -1,8 +1,7 @@
 import type {Memory,Mind} from '../../packages/contracts/mind.ts'
-import {goal,preferenceTopic,relation} from './conversation.ts'
+import {goal,preferenceTopic,negativePreference,relation} from './conversation.ts'
 import {topicKey} from './mind.ts'
 
-const negative=/(?:不再喜欢|不喜欢|讨厌)/
 
 // Only compare complete labels. A progress fragment, a recent mention or a
 // similar activity is insufficient evidence for deleting a whole timeline.
@@ -19,7 +18,7 @@ function matches(item:Memory,target:string) {
       const topic=preferenceTopic(item.value)
       if (!topic) return false
       const requested=preferenceTopic(target)
-      if (requested && negative.test(target)!==negative.test(item.value)) return false
+      if (requested && negativePreference(target)!==negativePreference(item.value)) return false
       return topicKey(requested??target)===topicKey(topic)
     }
   }
