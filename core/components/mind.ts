@@ -1,7 +1,8 @@
 import type { Mind, MindAction, Tone, Memory, Turn } from '../../packages/contracts/mind.ts'
 
-import { mention, canGreet, declinedTopic, invitationReply, asksName, asksPreference, personalFact, preferenceTopic, privateMessage, styleRequest, upcoming, goal, relation } from './conversation.ts'
+import { mention, canGreet, declinedTopic, invitationReply, asksName, asksPreference, personalFact, preferenceTopic, privateMessage, upcoming, goal, relation } from './conversation.ts'
 
+import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
 import {continuation,detail,restorePause,samePet} from './continuity.ts'
 const hour=3600000
@@ -142,10 +143,10 @@ function retrieve(m:Mind,text:string,now:number) {
 
 export function prepareTurn(m:Mind,action:Extract<MindAction,{type:'say'}>,now:number):Turn {
   const text=required(action.text)
-  const tone=action.tone??sense(text)
+  const cue=isStyleCue(text)
+  const tone=action.tone??(cue?'平静':sense(text))
   if (typeof tone!=='string' || !Object.hasOwn(impulses,tone)) throw Error('invalid')
-  const cue=styleRequest(text.replace(/^(?:今天|这次|现在|这会儿)[，, ]*/,''))
-  const style=cue??m.style
+  const style=resolveStyle(m,text,tone,now)
   const previous=m.turns.at(-1)
   const recent=previous && now>=previous.at && now-previous.at<20*60000
   const turn:Turn={id:crypto.randomUUID(),text,tone,at:now,style,explicit:!!action.tone,reply:'',reason:''}
@@ -242,8 +243,6 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
     }
     m.quietUntil=Math.max(m.quietUntil,turn.at+24*hour)
   }
-  const request=styleRequest(turn.text)
-  if (request && !turn.local) m.style=request
   const person=fact?.kind==='关系' && relation(fact.value)
   const life=fact?.kind==='经历' && lifeGoal(fact.value)
   const duplicate=fact && m.memories.some(x=>{
@@ -268,6 +267,7 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
       ...(replaced.some(x=>x.declined)?{declined:true}:{})})
   }
   m.turns.push(turn)
+  if (isStyleCue(turn.text)) refreshStyle(m)
   delete m.prompt
 }
 
@@ -292,7 +292,8 @@ export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) 
     case 'delete': case 'forget': case 'correct': case 'pin': {
       const mem=m.memories.find(x=>x.id===a.id)
       if (a.type==='delete'||a.type==='forget') {
-        if (!m.turns.some(x=>x.id===a.id)) throw Error('stale')
+        const removed=m.turns.find(x=>x.id===a.id)
+        if (!removed) throw Error('stale')
         const parent=m.memories.find(x=>x.updates?.includes(a.id))
         if (parent) {
           unlink(m,parent.id)
@@ -306,6 +307,7 @@ export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) 
         unlink(m,a.id)
         m.memories=m.memories.filter(x=>x.id!==a.id)
         m.turns=m.turns.filter(x=>x.id!==a.id && !mem?.updates?.includes(x.id))
+        refreshStyle(m,removed)
         break
       }
       if (!mem) throw Error('stale')
@@ -341,7 +343,7 @@ export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) 
       t.resolution='cancelled'
       break
     }
-    case 'clear': Object.assign(m,freshMind(),{version:m.version}); delete m.prompt; break
+    case 'clear': Object.assign(m,freshMind(),{version:m.version}); delete m.prompt; delete m.pausedMemory; break
     default: throw Error('invalid')
   }
   m.version++
