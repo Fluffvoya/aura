@@ -161,3 +161,35 @@ test('loading earlier turns keeps the first visible message in place',async t=>{
   assert.ok(Math.abs((await first.boundingBox()).y-before)<2)
   assert.equal(await log.locator('article').count(),21)
 })
+
+test('identical event introductions can be reviewed and removed individually offline',async t=>{
+  const {page,input,configure,send,calls}=await openChat(t)
+  await configure()
+  const messages=['最近在找工作','今天投了五家公司','找到工作了','最近在找工作','今天投了三家公司']
+  for (const [i,text] of messages.entries()) {
+    await send(text)
+    await page.getByText('收到 '+(i+1),{exact:true}).waitFor()
+  }
+  await page.context().setOffline(true)
+  await page.reload()
+  await send('本地回顾最早一次找工作')
+  const summary=page.getByRole('log').getByRole('status')
+  await summary.waitFor()
+  assert.match(await summary.innerText(),/五家公司/)
+  assert.doesNotMatch(await summary.innerText(),/三家公司/)
+  const dialog=page.waitForEvent('dialog')
+  const submitted=send('忘掉第一次求职')
+  const confirmation=await dialog
+  const message=confirmation.message()
+  await confirmation.accept()
+  await submitted
+  assert.match(message,/提到的“最近在找工作”.*2 条关联进展/)
+  await page.getByText(/已从本机删除/).waitFor()
+  await page.reload()
+  await input.waitFor()
+  await send('本地回顾找工作')
+  await summary.waitFor()
+  assert.match(await summary.innerText(),/三家公司/)
+  assert.doesNotMatch(await page.getByRole('log').innerText(),/五家公司/)
+  assert.equal(calls.length,messages.length)
+})

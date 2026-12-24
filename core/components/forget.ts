@@ -1,5 +1,6 @@
 import type {Memory,Mind} from '../../packages/contracts/mind.ts'
 import {goal,preferenceTopic,negativePreference,relation} from './conversation.ts'
+import {eventOccurrence} from './continuity.ts'
 import {topicKey} from './mind.ts'
 
 
@@ -34,6 +35,8 @@ export function forgetRequest(m:Mind,text:string):undefined|{item:Memory}|{error
     return {error:'请一次指定一条要忘记的记忆，尽量用原话。'}
   // "吧" may be part of a noun (酒吧), not a request particle.
   const hits=m.memories.filter(item=>matches(item,literal) || matches(item,target))
+  const occurrence=eventOccurrence(m,target)
+  if (occurrence && !hits.includes(occurrence)) hits.push(occurrence)
   if (hits.length===1) return {item:hits[0]}
   return {error:hits.length?'有多条记忆符合，请用更具体的原话区分。':'没有找到能明确对应的记忆，请用原话再试。'}
 }

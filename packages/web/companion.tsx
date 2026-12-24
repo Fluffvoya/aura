@@ -130,7 +130,9 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
       if (request) {
         if ('error' in request) return setNotice(request.error)
         const {item}=request
-        if (window.confirm('从本机永久删除“'+item.value+'”的原始对话和 '+(item.updates?.length??0)+' 条关联进展？相关回复会失效。已发送给模型的内容无法撤回。')) {
+        const start=m.turns.find(t=>t.id===item.id)
+        const when=start && item.kind==='经历'?new Date(start.at).toLocaleString('zh-CN')+' 提到的':''
+        if (window.confirm('从本机永久删除'+when+'“'+item.value+'”的原始对话和 '+(item.updates?.length??0)+' 条关联进展？相关回复会失效。已发送给模型的内容无法撤回。')) {
           act({type:'forget',id:item.id},()=>{
             update('')
             setNotice('已从本机删除这条记忆及关联进展。')
