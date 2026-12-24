@@ -73,6 +73,24 @@ test('pausing silences a pending check-in and deleting a resumption restores the
   assert.ok(!m.prompt)
 })
 
+test('legacy model scope keeps local progress out of provider history',async t=>{
+  globalThis.indexedDB=new IDBFactory()
+  const bodies:string[]=[]
+  t.mock.method(globalThis,'fetch',async(_url:string,options:RequestInit)=>{
+    bodies.push(String(options.body))
+    return Response.json({choices:[{message:{content:'收到'}}]})
+  })
+  const a=await connect('local',undefined,false,()=>start)
+  t.after(()=>a.close())
+  await a.configureModel({base:'http://localhost/v1',model:'test',history:true,memory:false,enabled:true},0)
+  for (const text of ['最近在找工作','今天投了五家公司','终于收到面试通知了','你好'])
+    await a.converse({type:'say',text},(await a.read()).mind.version)
+  assert.equal((await a.read()).mind.memories[0].updates?.length,2)
+  assert.doesNotMatch(bodies[1],/最近在找工作/)
+  assert.doesNotMatch(bodies[2],/最近在找工作|五家公司/)
+  assert.doesNotMatch(bodies[3],/最近在找工作|五家公司|面试通知/)
+})
+
 test('job search survives reopening, limits model context and forgets related progress',async t=>{
   globalThis.indexedDB=new IDBFactory()
   let now=start,body=''
