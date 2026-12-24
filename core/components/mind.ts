@@ -1,6 +1,6 @@
 import type { Mind, MindAction, Tone, Memory, Turn } from '../../packages/contracts/mind.ts'
 
-import { mention, canGreet, greetingTime, greetingReceipt, quietRequest, quietDeadline, allowedTopic, declinedTopic, topicCommand, invitationReply, asksName, preferenceQuestion, negativePreference, personalFact, preferenceTopic, topicKey, privateMessage, upcoming, goal, relation } from './conversation.ts'
+import { householdReference, mention, canGreet, greetingTime, greetingReceipt, quietRequest, quietDeadline, allowedTopic, declinedTopic, topicCommand, invitationReply, asksName, preferenceQuestion, negativePreference, personalFact, preferenceTopic, topicKey, privateMessage, upcoming, goal, relation } from './conversation.ts'
 
 import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
@@ -106,10 +106,11 @@ function associate(m:Mind,text:string) {
 }
 
 function retrieve(m:Mind,text:string,now:number) {
-  let named=false
+  const role=householdReference(text)
+  let named=!!role
   const people=m.memories.filter(item=>{
     const person=item.kind==='关系' && relation(item.value)
-    if (!person || !text.includes(person.person)) return false
+    if (!person || !role && !text.includes(person.person)) return false
     named=true
     return mention(text,person)
   })

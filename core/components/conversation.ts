@@ -129,14 +129,29 @@ export function relation(value:string) {
   if (person && role && !/^(?:我|你|他|她|它|一个|今天|明天|来了|什么|谁|不是|喜欢|小学生|很好|好人|出去|一起|帮忙)/.test(person))
     return {person,role}
 }
+function canonicalRole(role:string) {
+  return role==='猫咪'?'猫':role==='狗狗'?'狗':role
+}
+const household=/^((?:你)?(?:还)?记得)?我(?:家的|家|的)?(哥哥|姐姐|弟弟|妹妹|妈妈|爸爸|男朋友|女朋友|猫咪|猫|狗狗|狗)(.+)$/
+export function householdReference(text:string) {
+  const hit=text.match(household)
+  if (!hit) return
+  const rest=hit[3]
+  const names=/^(?:叫(?:什么|啥)(?:名字)?|的名字(?:是什么|叫啥|叫什么))(?:吗|呢|呀)?[？?。 ]*$/
+  const preference=/^(?:最近|现在|还|最|很|特别)?(?:不再喜欢|不喜欢|喜欢|讨厌|(?:不再|不)?爱[吃喝])/
+  if (names.test(rest) || preference.test(rest))
+    return {role:canonicalRole(hit[2]),rest,subject:!hit[1] && preference.test(rest)}
+}
 const rolePrefix=new RegExp('^(?:我(?:的|家的|家)?)?('+roles+')$')
 // A role immediately before a name can disambiguate two people with the same name.
 export function mention(text:string,person:{person:string;role:string}) {
+  const household=householdReference(text)
+  if (household) return household.role===canonicalRole(person.role)?household:undefined
   const at=text.indexOf(person.person)
   if (at<0) return
   const prefix=text.slice(0,at)
   const role=prefix.replace(/^(?:你)?(?:还)?记得/,'').match(rolePrefix)?.[1]
-  if (role && role!==person.role) return
+  if (role && canonicalRole(role)!==canonicalRole(person.role)) return
   return {subject:!prefix || rolePrefix.test(prefix),rest:text.slice(at+person.person.length)}
 }
 export function goal(value:string) {

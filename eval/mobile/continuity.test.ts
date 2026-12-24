@@ -281,3 +281,39 @@ test('pet preference evidence uses the latest surviving statement per topic',()=
   assert.doesNotMatch(evidence,/豆包喜欢吃鱼/)
   assert.equal(m.memories[0].updates?.length,3)
 })
+
+test('a unique family role can answer a name question and track preferences without the name',()=>{
+  const m=freshMind()
+  const sister=say(m,'我的姐姐叫小雨')
+  const cat=say(m,'我家的猫咪叫豆包')
+  const self=say(m,'我爱喝咖啡')
+  assert.equal(say(m,'我姐姐喜欢喝咖啡',1).source,sister.id)
+  assert.equal(say(m,'我的姐姐现在不爱喝咖啡了',2).source,sister.id)
+  assert.equal(say(m,'我家的猫喜欢吃鱼',3).source,cat.id)
+  const reopened=structuredClone(m)
+  assert.equal(say(reopened,'你还记得我姐姐叫什么吗？',4).source,sister.id)
+  assert.equal(say(reopened,'我家猫咪喜欢吃什么？',4).source,cat.id)
+  assert.equal(say(reopened,'我喜欢喝什么？',4).source,self.id)
+  const item=reopened.memories.find(x=>x.id===sister.id)!
+  const question='我姐姐还喜欢喝咖啡吗？'
+  assert.equal(say(reopened,question,4).source,sister.id)
+  assert.match(summary(reopened,item,question),/不爱喝咖啡/)
+  assert.doesNotMatch(summary(reopened,item,question),/姐姐喜欢喝咖啡/)
+  simulateAction(reopened,{type:'forget',id:sister.id},start+5*day)
+  assert.equal(say(reopened,question,6).source,undefined)
+  assert.doesNotMatch(JSON.stringify(reopened.memories),/小雨/)
+})
+
+test('ambiguous roles, hypothetical statements and third parties do not acquire a preference',()=>{
+  const m=freshMind()
+  say(m,'我的姐姐叫小雨')
+  say(m,'我的姐姐叫小夏')
+  say(m,'我的朋友叫小冬')
+  say(m,'我家的狗叫豆豆')
+  say(m,'我家的狗狗叫小白')
+  say(m,'我喜欢喝咖啡')
+  for (const text of ['我姐姐喜欢喝咖啡','我家的狗爱吃饼干','我姐姐叫什么？','我的狗狗叫什么？',
+    '我的朋友喜欢喝咖啡','我妈妈喜欢喝咖啡','我姐姐的同事喜欢喝咖啡','如果我姐姐喜欢喝咖啡'])
+    assert.equal(say(m,text,1).source,undefined,text)
+  assert.ok(m.memories.every(item=>!item.updates))
+})
