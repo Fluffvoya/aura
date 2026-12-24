@@ -1,7 +1,8 @@
 import type { Mind, MindAction, Tone, Memory, Turn } from '../../packages/contracts/mind.ts'
 
-import { invitationReply, asksName, asksPreference, personalFact, preferenceTopic, privateMessage, styleRequest } from './conversation.ts'
+import { invitationReply, asksName, asksPreference, personalFact, preferenceTopic, privateMessage, styleRequest, upcoming, goal, relation } from './conversation.ts'
 
+import {continuation,detail} from './continuity.ts'
 const hour=3600000
 export const freshMind=():Mind=>({
   version:0,turns:[],memories:[],style:'倾听',quietUntil:0,lastPrompt:0
@@ -41,10 +42,11 @@ function required(text:string) {
   return text.trim()
 }
 function kind(text:string):Memory['kind'] {
+  if (relation(text)) return '关系'
   return /^(我叫|叫我|我的名字是)/.test(text)?'称呼':/喜欢|偏好|讨厌|习惯/.test(text)?'偏好':'经历'
 }
 function words(text:string) {
-  const cleaned=text.toLowerCase().replace(/记不记得|还记得|记住|记得|喜欢|什么|那个|上次|今天|之前|最近|关于|我的|我想|一下|其实|有点|你说/g,' ')
+  const cleaned=text.toLowerCase().replace(/记不记得|还记得|记住|记得|喜欢|什么|那个|上次|今天|明天|昨天|之前|最近|关于|我的|我想|我在|我有|我也|一下|其实|有点|你说/g,' ')
   const parts=cleaned.match(/[\p{Script=Han}]+|[a-z0-9]+/gu)??[]
   return new Set(parts.flatMap(p=>/^[a-z0-9]/.test(p)?[p]:
     Array.from({length:p.length-1},(_,i)=>p.slice(i,i+2))))
@@ -72,35 +74,41 @@ function associate(m:Mind,text:string) {
   return result
 }
 
-// At most one vote per UTC day. Recompute after removal, without a second profile store.
-export function temperament(m:Mind) {
-  const days=new Map<number,Turn>()
-  for (const turn of m.turns) {
-    if (!turn.feedback || turn.feedbackAt===undefined) continue
-    const day=Math.floor(turn.feedbackAt/(24*hour))
-    if ((days.get(day)?.feedbackAt??-Infinity)<=turn.feedbackAt) days.set(day,turn)
-    if (days.size>14) days.delete(Math.min(...days.keys()))
-  }
-  const votes=[...days.values()]
-  const score=votes.reduce((sum,t)=>sum+(t.feedback==='多问'?1:-1),0)
-  return {days:votes.length, tendency:score>=3?'多问':score<=-3?'少问':'随风格'}
-}
-
 function retrieve(m:Mind,text:string,now:number) {
+  const people=m.memories.filter(item=>{
+    const person=item.kind==='关系' && relation(item.value)
+    return person && text.includes(person.person)
+  })
+  if (people.length) return people.length===1?people[0]:null
+  const active=m.memories.filter(item=>{
+    const key=!item.closed && item.kind==='经历' && goal(item.value)
+    return key && text.includes(key)
+  })
+  if (active.length) return active.length===1?active[0]:null
   const query=words(text)
   const name=asksName.test(text)
   const preference=asksPreference.test(text)
+  const specific=!preference && text.match(/^(?:你还记得)?我(?:现在)?(?:还|不再|不)?喜欢(.+?)吗[？?。]*$/)?.[1]
   const general=/^(你)?(都)?(还)?记得(我|什么|哪些|我说过什么)?[吗呢呀？?。 ]*$/.test(text)
-  let best:Memory|undefined, high=0
+  let best:Memory|undefined, high=0, tied=false
   for (const item of m.memories) {
-    if (preference && /不喜欢|不再喜欢|讨厌/.test(item.value)) continue
+    if (preference && /不喜欢|不再喜欢|讨厌|不(?:再)?(?:爱吃|爱喝|偏好|习惯)/.test(item.value)) continue
     const tags=words(item.value)
     let score=0
     for (const tag of query) if (tags.has(tag)) score++
-    if (name || preference) score=item.kind===(name?'称呼':'偏好')?4:0
+    if (specific) score=item.kind==='偏好' && preferenceTopic(item.value)===specific?4:0
+    else if (name || preference) score=item.kind===(name?'称呼':'偏好')?4:0
     if (!score && !general) continue
-    score+=.2/(1+Math.max(0,now-item.at)/hour)+(item.pinned ? .35 : 0)
-    if (score>high) { high=score; best=item }
+    if (general || name || preference)
+      score+=.2/(1+Math.max(0,now-item.at)/hour)+(item.pinned ? .35 : 0)
+    if (score>high) { high=score; best=item; tied=false }
+    else if (score===high) tied=true
+  }
+  // A tied topic is not a miss: don't fall back to a looser synonym or greeting.
+  if (tied && !general && !name && !preference) return null
+  if (!best && /记得|之前|上次|当时/.test(text)) {
+    const hits=m.memories.filter(item=>item.updates && detail(m,item,text))
+    if (hits.length) return hits.length===1?hits[0]:null
   }
   return best
 }
@@ -124,7 +132,13 @@ export function prepareTurn(m:Mind,action:Extract<MindAction,{type:'say'}>,now:n
   if (context) turn.source=context.id
   else if (!turn.local && !invitationReply(text) && !styleRequest(text) &&
     !/别提|不要提|不想聊|别联想|不要联想|^(不是|不对|猜错了|忘记|忘掉|删除)/.test(text)) {
+    const fact=personalFact(m,text)
+    if (fact?.kind==='称呼' || fact?.kind==='偏好') return turn
+    if (fact?.kind==='关系' || fact && goal(fact.value)) return turn
+    const link=continuation(m,text,now)
+    if (link) { turn.source=link.item.id; return turn }
     const direct=retrieve(m,text,now)
+    if (direct===null) return turn
     const match=direct?undefined:associate(m,text)
     turn.source=direct?.id??match?.item.id
     turn.reason=match?.reason??''
@@ -132,7 +146,9 @@ export function prepareTurn(m:Mind,action:Extract<MindAction,{type:'say'}>,now:n
       turn.source=m.memories.find(x=>x.kind==='称呼')?.id
     if (!turn.source && recent && /^(刚才|上一句|我刚才|我刚刚).*(说了什么|说的是什么|说什么)/.test(text))
       turn.source=previous.id
-    if (!turn.source && m.prompt?.text) turn.source=m.prompt.source
+    if (!turn.source && m.prompt?.text && now-m.prompt.at<24*hour &&
+      /^(?:嗯+|好呀|还好|还行|挺好|挺顺利|很顺利|不太顺利|结束了|通过了|没过|过了|聊聊吧|可以聊聊)[的啊呀呢吧。！! ]*$/.test(text))
+      turn.source=m.prompt.source
   }
   return turn
 }
@@ -148,13 +164,20 @@ function unlink(m:Mind,id:string) {
     delete t.tool
     t.reply=''
     t.reason='已失效'
-    delete t.feedback
-    delete t.feedbackAt
   }
 }
 // Learn only from user input, never from generated text.
-export function appendTurn(m:Mind,turn:Turn) {
+export function appendTurn(m:Mind,turn:Turn,context?:string) {
   const fact=personalFact(m,turn.text)
+  const link=turn.source && !turn.local && !turn.tool && continuation(m,turn.text,turn.at,context)
+  if (link && link.item.id===turn.source) {
+    const item=link.item
+    item.updates??=[]
+    item.updates.push(turn.id)
+    item.at=turn.at
+    item.revision++
+    if (link.closed) item.closed=true
+  }
   const decline=invitationReply(turn.text)
   if (decline && m.prompt) {
     const item=m.memories.find(x=>x.id===m.prompt!.source)
@@ -163,17 +186,25 @@ export function appendTurn(m:Mind,turn:Turn) {
   }
   const request=styleRequest(turn.text)
   if (request) m.style=request
-  if (fact && !m.memories.some(x=>x.value===fact.value)) {
+  const person=fact?.kind==='关系' && relation(fact.value)
+  const duplicate=fact && m.memories.some(x=>{
+    if (x.closed) return false
+    if (x.value===fact.value) return true
+    const prior=person && x.kind==='关系' && relation(x.value)
+    return person && prior && person.person===prior.person && person.role===prior.role
+  })
+  if (!link && fact && !duplicate) {
     const topic=fact.kind==='偏好' && preferenceTopic(fact.value)
-    const prior=m.memories.find(x=>fact.kind==='称呼'?x.kind==='称呼':
+    const replaced=m.memories.filter(x=>fact.kind==='称呼'?x.kind==='称呼':
       topic && x.kind==='偏好' && preferenceTopic(x.value)===topic)
-    if (prior) {
+    for (const prior of replaced) {
       unlink(m,prior.id)
       const old=m.turns.find(t=>t.id===prior.id)
       if (old) old.local=true
       m.memories=m.memories.filter(x=>x!==prior)
     }
-    m.memories.unshift({...fact,id:turn.id,at:turn.at,revision:1,pinned:false})
+    m.memories.unshift({...fact,id:turn.id,at:turn.at,revision:1,pinned:replaced.some(x=>x.pinned),
+      ...(replaced.some(x=>x.declined)?{declined:true}:{})})
   }
   m.turns.push(turn)
   delete m.prompt
@@ -181,9 +212,16 @@ export function appendTurn(m:Mind,turn:Turn) {
 
 export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) {
   switch (a.type) {
+    case 'revisit': {
+      const item=m.memories.find(x=>x.id===a.id)
+      if (!item || typeof a.enabled!=='boolean') throw Error('invalid')
+      item.declined=!a.enabled
+      if (!a.enabled && m.prompt?.source===item.id) delete m.prompt
+      break
+    }
     case 'keep': {
       const turn=m.turns.find(x=>x.id===a.id)
-      if (!turn || m.memories.some(x=>x.id===a.id)) throw Error('stale')
+      if (!turn || m.memories.some(x=>x.id===a.id || x.updates?.includes(a.id))) throw Error('stale')
       const value=required(turn.text.replace(/^(请|帮我)?记住[：:，, ]*/,''))
       const category=kind(value)
       if (category==='称呼' && m.memories.some(x=>x.kind==='称呼')) throw Error('nameExists')
@@ -194,9 +232,18 @@ export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) 
       const mem=m.memories.find(x=>x.id===a.id)
       if (a.type==='delete'||a.type==='forget') {
         if (!m.turns.some(x=>x.id===a.id)) throw Error('stale')
+        const parent=m.memories.find(x=>x.updates?.includes(a.id))
+        if (parent) {
+          unlink(m,parent.id)
+          if (parent.updates?.at(-1)===a.id) delete parent.closed
+          parent.updates=parent.updates?.filter(id=>id!==a.id)
+          const last=parent.updates?.at(-1)??parent.id
+          parent.at=m.turns.find(t=>t.id===last)?.at??parent.at
+          parent.revision++
+        }
         unlink(m,a.id)
         m.memories=m.memories.filter(x=>x.id!==a.id)
-        m.turns=m.turns.filter(x=>x.id!==a.id)
+        m.turns=m.turns.filter(x=>x.id!==a.id && !mem?.updates?.includes(x.id))
         break
       }
       if (!mem) throw Error('stale')
@@ -205,6 +252,9 @@ export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) 
         const value=required(a.value)
         if (kind(value)==='称呼' && m.memories.some(x=>x!==mem&&x.kind==='称呼')) throw Error('nameExists')
         unlink(m,mem.id)
+        for (const t of m.turns) if (mem.updates?.includes(t.id)) t.local=true
+        delete mem.updates
+        delete mem.closed
         Object.assign(mem,{value,kind:kind(value),revision:mem.revision+1,at:now})
       }
       break
@@ -213,29 +263,6 @@ export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) 
       if (typeof a.paused!=='boolean') throw Error('invalid')
       if (a.paused) m.pausedMemory=true
       else delete m.pausedMemory
-      break
-    case 'feedback': {
-      const turn=m.turns.find(t=>t.id===a.id)
-      if (!turn || turn.reason==='已失效') throw Error('stale')
-      if (a.value===null) {
-        delete turn.feedback
-        delete turn.feedbackAt
-      } else {
-        if (a.value!=='多问' && a.value!=='少问') throw Error('invalid')
-        turn.feedback=a.value
-        turn.feedbackAt=now
-      }
-      break
-    }
-    case 'resetFeedback':
-      for (const turn of m.turns) {
-        delete turn.feedback
-        delete turn.feedbackAt
-      }
-      break
-    case 'style':
-      if (!['倾听','探索','简短'].includes(a.style)) throw Error('invalid')
-      m.style=a.style
       break
     case 'dismiss': {
       if (!m.prompt) throw Error('stale')
@@ -270,12 +297,19 @@ export function migrateInitiative(m:Mind) {
 }
 
 export function reflect(m:Mind,now:number) {
+  if (m.prompt && now-m.prompt.at>=24*hour) {
+    delete m.prompt
+    m.version++
+  }
   const local=new Date(now).getHours()
   if (local<9 || local>=21 || now<m.quietUntil || now-m.lastPrompt<24*hour ||
     now-(m.turns.at(-1)?.at??0)<4*hour || m.prompt) return
-  const item=m.memories.filter(x=>!x.declined && x.kind!=='称呼' && !privateMessage(x.value) &&
-    now-x.at>=24*hour&&(!x.asked||now-x.asked>=7*24*hour))
-    .sort((a,b)=>Number(b.pinned)-Number(a.pinned)||a.at-b.at)[0]
+  const item=m.memories.filter(x=>!x.declined && !x.closed && x.kind!=='称呼' && x.kind!=='关系' && !privateMessage(x.value) &&
+    (!goal(x.value) || now-x.at<14*24*hour) &&
+    now-x.at>=24*hour&&(!x.asked||now-x.asked>=7*24*hour) &&
+    (!upcoming.test(x.value) || now-x.at<72*hour && x.asked===undefined))
+    .sort((a,b)=>Number(upcoming.test(b.value))-Number(upcoming.test(a.value)) ||
+      Number(b.pinned)-Number(a.pinned)||b.at-a.at)[0]
   if (item) {
     m.prompt={source:item.id,at:now}
     m.lastPrompt=item.asked=now
