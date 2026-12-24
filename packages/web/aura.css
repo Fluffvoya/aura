@@ -49,9 +49,7 @@ section,fieldset,.shelf button {border:1px solid var(--line)}
 .composer:focus-within {border-color:var(--brand)}
 .composer textarea {flex:1;min-width:0;field-sizing:content;min-height:1.6em;max-height:8em;padding:0 8px;resize:none;background:none;font:inherit;line-height:1.6;outline:none;border:0;color:var(--ink)}
 .composer textarea::placeholder {color:var(--muted)}
-.compose-actions,.model-line {justify-content:space-between}
-.model-line {display:flex;align-items:center;gap:8px;margin:0 4px 8px}
-.model-line label,.model-line button {flex:none;margin:0;font-size:.85rem;color:var(--brand)}
+.compose-actions {justify-content:space-between}
 .engine {display:block;color:var(--muted);margin:6px 8px 8px;font-size:.82rem}
 .chat-tool {display:grid;gap:6px;margin:10px 0;padding:12px 16px;border-radius:16px;background:var(--paper);line-height:1.5;overflow-wrap:anywhere;max-height: min(36dvh,330px);overflow:auto}
 .chat-tool strong {color:var(--brand)}
@@ -72,8 +70,8 @@ section,fieldset,.shelf button {border:1px solid var(--line)}
 article {margin:8px 0 22px}
 .mine {overflow-wrap:anywhere;margin-left:auto;max-width:84%;width:fit-content;padding:12px 18px;background:var(--soft);border-radius:19px 19px 5px 19px;white-space:pre-wrap}
 .answer {margin-top:16px;align-items:flex-start;gap:12px;line-height:1.8;max-width:94%}
+.answer + .mine {margin-top:22px}
 .answer svg {color:var(--brand);flex:none;margin-top:4px}
-.invitation {max-height:150px;overflow:auto;margin:12px 10px 22px;overflow-wrap:anywhere}
 .gate {max-width:490px}
 .gate header {margin:0}
 .gate .presence {margin:0 auto;width:clamp(105px,23vh,230px)}
