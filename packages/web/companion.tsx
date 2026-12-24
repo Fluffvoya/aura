@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Mind, MindAction } from '../contracts/mind.ts'
 import { Icon, Presence } from './presence.tsx'
 import { canGreet,greetingCommand } from '../../core/components/conversation.ts'
@@ -42,15 +42,46 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
   const log=useRef<HTMLDivElement>(null)
   const last=m.turns.at(-1)
   const prompt=canGreet(m,Date.now())?m.prompt?.text:undefined
-  useEffect(()=>{
-    if (log.current) log.current.scrollTop=log.current.scrollHeight
-  },[last?.id,last?.resolution,partial,prompt,summary])
+  const follow=useRef(true)
+  const anchor=useRef<{element:Element;top:number}|null>(null)
+  const hasLog=!!last || !!summary || partial!==undefined
+  useLayoutEffect(()=>{
+    const el=log.current
+    if (!el) {
+      follow.current=true
+      return
+    }
+    // Keep the latest reply visible as the keyboard or draft changes height.
+    const observer=new ResizeObserver(()=>{
+      if (follow.current && el.clientHeight) el.scrollTop=el.scrollHeight
+    })
+    observer.observe(el)
+    return ()=>observer.disconnect()
+  },[hasLog])
+  useLayoutEffect(()=>{
+    const el=log.current
+    if (!el) return
+    const before=anchor.current
+    anchor.current=null
+    if (before && el.contains(before.element)) {
+      el.scrollTop+=before.element.getBoundingClientRect().top-before.top
+    } else if (follow.current) el.scrollTop=el.scrollHeight
+  },[last?.id,last?.resolution,partial,prompt,summary,count])
+  function earlier() {
+    const first=log.current?.querySelector('article')
+    if (first) anchor.current={element:first,top:first.getBoundingClientRect().top}
+    follow.current=false
+    more(count+20)
+  }
   return <div ref={panel} className="conversation">
-    {!last && !summary && partial===undefined?<div className="welcome"><Presence/>
+    {!hasLog?<div className="welcome"><Presence/>
       <h1>Aura</h1>
     </div>:
-      <div className="stream" ref={log} role="log" aria-label="对话记录">
-        {count<m.turns.length && <button onClick={()=>more(count+20)}>显示更早的对话</button>}
+      <div className="stream" ref={log} role="log" aria-label="对话记录" onScroll={e=>{
+        const el=e.currentTarget
+        if (el.clientHeight) follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<24
+      }}>
+        {count<m.turns.length && <button onClick={earlier}>显示更早的对话</button>}
         {m.turns.slice(-count).map(t=>{
           return <article key={t.id}>
             {t.greeting && <div className="answer"><Icon name="star"/><div className="reply">{t.greeting}</div></div>}
@@ -75,6 +106,7 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
       e.preventDefault()
       if (!input.trim()||busy) return
       if (greetingCommand(input)) {
+        follow.current=true
         act({type:'greetingWindow',text:input},()=>update(''))
         return
       }
@@ -82,6 +114,7 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
       if (report) {
         if (report.body===undefined) return setNotice(report.error)
         update('')
+        follow.current=true
         showRecap({body:report.body,version:m.version})
         return
       }
@@ -105,6 +138,7 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
         }
         return
       }
+      follow.current=true
       act({type:'say',text:input},()=>update(''))
     }}>
       {notice && <small className="engine" role="status">{notice}</small>}

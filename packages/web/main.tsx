@@ -233,8 +233,9 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
         await bridge.converse(action,data.mind.version,controller?{
           signal:controller.signal,progress:value=>{if (!controller.signal.aborted) stream(value)}
         }:undefined)
-        done?.()
-        await refreshMind()
+        // Keep the submitted text visible until the saved turn replaces the
+        // streaming draft. Clearing it early shifts a reader's scroll position.
+        await refreshMind().finally(done)
       } catch (e) {
         if (action.type!=='say' || (e instanceof Error && Object.hasOwn(errors,e.message))) throw e
         const {modelFailure}=await import('../../core/runtime/model.ts')
