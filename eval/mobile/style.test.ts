@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type {Mind,Tone,Turn} from '../../packages/contracts/mind.ts'
-import {freshMind} from '../../core/components/mind.ts'
+import {freshMind,prepareTurn} from '../../core/components/mind.ts'
 import {isStyleCue,refreshStyle,resolveStyle} from '../../core/components/style.ts'
 
+import {modelPrompt} from '../../core/runtime/model.ts'
 import {simulateAction} from './simulateAction.ts'
 
 test('chat distinguishes a conditional request from a current mood and resets controls on clear',()=>{
@@ -78,6 +79,46 @@ test('a temporary cue wins once, and local requests and reported speech never pe
   assert.equal(m.style,'探索')
   for (const text of ['她说我难过时只想有人听','如果我紧张时说短点','我不开心时不想你多问点','“我累时先听我说”'])
     assert.equal(isStyleCue(text),false)
+})
+
+test('a situation can follow the everyday style again without changing other situations',()=>{
+  const m=freshMind()
+  say(m,'多问点')
+  say(m,'我累时说短点')
+  say(m,'我开心时先听我说')
+  const reset=say(m,'我累的时候也照常聊')
+  assert.equal(say(m,'我好累','疲惫').style,'探索')
+  assert.equal(say(m,'开心','喜悦').style,'倾听')
+  say(m,'先听我说')
+  assert.equal(say(m,'我好累','疲惫').style,'倾听')
+  remove(m,reset)
+  assert.equal(say(m,'我好累','疲惫').style,'简短')
+})
+
+test('a global reset retires earlier exceptions and supports new ones after reopening',()=>{
+  const m=freshMind()
+  say(m,'说短点')
+  say(m,'我开心时多问点')
+  say(m,'恢复默认聊天方式')
+  const after=structuredClone(m)
+  assert.equal(after.style,'倾听')
+  assert.equal(say(after,'好开心','喜悦').style,'倾听')
+  say(after,'我开心时说短点')
+  assert.equal(say(after,'好开心','喜悦').style,'简短')
+  assert.equal(isStyleCue('她说要恢复默认聊天方式'),false)
+})
+
+test('superseded and one-off requests never reappear in the provider history',()=>{
+  const m=freshMind()
+  const config={enabled:true,base:'http://localhost',key:'',model:'mock',history:true,memory:true,contextual:true}
+  say(m,'我们聊电影')
+  say(m,'多问点')
+  say(m,'我紧张时说短点')
+  say(m,'这次先听我说')
+  const prompt=modelPrompt(m,prepareTurn(m,{type:'say',text:'接着聊电影'},now),undefined,config,now)
+  assert.deepEqual(prompt.history,[m.turns[0].id])
+  assert.match(prompt.messages[0].content,/顺着话题提问/)
+  assert.doesNotMatch(JSON.stringify(prompt.messages),/多问点|我紧张时说短点|这次先听我说/)
 })
 
 test('a short neutral continuation inherits support briefly and stops on recovery',()=>{
