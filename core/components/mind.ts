@@ -1,6 +1,6 @@
 import type { Mind, MindAction, Tone, Memory, Turn } from '../../packages/contracts/mind.ts'
 
-import { householdReference, mention, canGreet, greetingTime, greetingReceipt, quietRequest, quietDeadline, allowedTopic, declinedTopic, topicCommand, invitationReply, asksName, preferenceQuestion, negativePreference, personalFact, preferenceTopic, topicKey, privateMessage, upcoming, goal, relation } from './conversation.ts'
+import { canonicalRole, householdReference, mention, canGreet, greetingTime, greetingReceipt, quietRequest, quietDeadline, allowedTopic, declinedTopic, topicCommand, invitationReply, asksName, preferenceQuestion, negativePreference, personalFact, preferenceTopic, topicKey, privateMessage, upcoming, goal, relation } from './conversation.ts'
 
 import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
@@ -282,7 +282,7 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
         (life!=='养宠物' || petSpecies(x.value)===petSpecies(fact.value))) return true
     if (x.value===fact.value) return true
     const prior=person && x.kind==='关系' && relation(x.value)
-    return person && prior && person.person===prior.person && person.role===prior.role
+    return person && prior && person.person===prior.person && canonicalRole(person.role)===canonicalRole(prior.role)
   })
   // Repeating a fact is not a new milestone, but its reply still depends on
   // the source. Keep it out of ordinary history and invalidate it on removal.

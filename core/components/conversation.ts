@@ -129,7 +129,7 @@ export function relation(value:string) {
   if (person && role && !/^(?:我|你|他|她|它|一个|今天|明天|来了|什么|谁|不是|喜欢|小学生|很好|好人|出去|一起|帮忙)/.test(person))
     return {person,role}
 }
-function canonicalRole(role:string) {
+export function canonicalRole(role:string) {
   return role==='猫咪'?'猫':role==='狗狗'?'狗':role
 }
 const household=/^((?:你)?(?:还)?记得)?我(?:家的|家|的)?(哥哥|姐姐|弟弟|妹妹|妈妈|爸爸|男朋友|女朋友|猫咪|猫|狗狗|狗)(.+)$/
@@ -147,7 +147,14 @@ const rolePrefix=new RegExp('^(?:我(?:的|家的|家)?)?('+roles+')$')
 export function mention(text:string,person:{person:string;role:string}) {
   const household=householdReference(text)
   if (household) return household.role===canonicalRole(person.role)?household:undefined
-  const at=text.indexOf(person.person)
+  let at=text.indexOf(person.person)
+  if (/^[A-Za-z]+$/.test(person.person)) {
+    // A longer name may precede a separate mention ("Anna 和 Ann").
+    while (at>=0 && (/[A-Za-z0-9_]/.test(text.charAt(at-1)) ||
+        /[A-Za-z0-9_]/.test(text.charAt(at+person.person.length)))) {
+      at=text.indexOf(person.person,at+1)
+    }
+  }
   if (at<0) return
   const prefix=text.slice(0,at)
   const role=prefix.replace(/^(?:你)?(?:还)?记得/,'').match(rolePrefix)?.[1]
