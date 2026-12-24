@@ -4,7 +4,7 @@ import {IDBFactory} from 'fake-indexeddb'
 import {simulateAction as applyMind} from './simulateAction.ts'
 import {freshMind,migrateInitiative,prepareTurn,reflect} from '../../core/components/mind.ts'
 import {modelPrompt} from '../../core/runtime/model.ts'
-import {canGreet,greetingRequest} from '../../core/components/conversation.ts'
+import {canGreet,greetingRequest,greetingTime,quietRequest} from '../../core/components/conversation.ts'
 import {connect} from '../../core/runtime/browser.ts'
 import type {Mind} from '../../packages/contracts/mind.ts'
 
@@ -294,6 +294,67 @@ test('local greeting windows govern both scheduling and display, with no provide
   reflect(resumed,start+12*day)
   assert.ok(resumed.prompt)
   assert.doesNotMatch(JSON.stringify(preview(resumed,'今天晴天',start+12*day).messages),/主动找我聊天|日程提醒照常/)
+})
+
+test('temporary quiet periods use local midnight and avoid extending a Sunday through next week',()=>{
+  const sunday=+new Date(2026,4,10,18)
+  assert.equal(quietRequest('这周先别打扰我',sunday),+new Date(2026,4,11))
+  assert.equal(quietRequest('今天别主动找我聊天了',start),+new Date(2026,4,5))
+  assert.equal(quietRequest('这两天请别主动找我聊天',start),+new Date(2026,4,6))
+  assert.equal(quietRequest('这两天别打扰我',+new Date(2026,11,31,16)),+new Date(2027,0,2))
+  for (const text of ['朋友说今天别打扰我','今天别打扰我吗？','今天别提醒我','不要取消临时免打扰'])
+    assert.equal(quietRequest(text,start),undefined)
+})
+
+test('overlapping local pauses preserve the latest deadline and regular greeting hours',()=>{
+  const m=freshMind()
+  const control=(text:string)=>applyMind(m,{type:'greetingWindow',text},start)
+  control('以后只在晚上主动找我聊天')
+  control('这周先别打扰我')
+  control('今天别打扰我')
+  const monday=+new Date(2026,4,11)
+  assert.ok(m.turns.at(-1)!.reply.includes(new Date(monday).toLocaleDateString('zh-CN')))
+  const reopened=structuredClone(m)
+  assert.ok(!greetingTime(reopened,+new Date(2026,4,10,19)))
+  assert.ok(!greetingTime(reopened,+new Date(2026,4,11,10)))
+  assert.ok(greetingTime(reopened,+new Date(2026,4,11,19)))
+  control('取消临时免打扰')
+  assert.ok(!greetingTime(m,start))
+  assert.ok(greetingTime(m,start+8*3600000))
+  say(m,'我在忙')
+  control('取消临时免打扰')
+  assert.ok(!greetingTime(m,start+8*3600000))
+  assert.ok(greetingTime(m,start+day+8*3600000))
+})
+
+test('offline pause removes pending greetings, survives reopen and never leaves the device',async t=>{
+  globalThis.indexedDB=new IDBFactory()
+  let now=start
+  const open=()=>connect('local',undefined,false,()=>now)
+  let a=await open()
+  t.after(()=>a.close())
+  const bodies:string[]=[]
+  t.mock.method(globalThis,'fetch',async(_url:string,opts:RequestInit)=>{
+    bodies.push(String(opts.body))
+    return Response.json({choices:[{message:{content:'收到'}}]})
+  })
+  await a.configureModel({base:'http://localhost/v1',model:'test',history:true,memory:true,contextual:true,enabled:true},0)
+  await a.converse({type:'say',text:'我喜欢咖啡'},1)
+  now+=day
+  await a.reconcile()
+  const {mind}=await a.read()
+  assert.ok(mind.prompt)
+  const text='这周先别打扰我'
+  await assert.rejects(a.converse({type:'say',text},mind.version),/modelPrivate/)
+  await a.converse({type:'greetingWindow',text},mind.version)
+  a.close()
+  a=await open()
+  now+=2*day
+  await a.reconcile()
+  assert.ok(!(await a.read()).mind.prompt)
+  await a.converse({type:'say',text:'今天好开心'},(await a.read()).mind.version)
+  assert.equal(bodies.length,2)
+  assert.doesNotMatch(bodies[1],/打扰我|暂停主动问候/)
 })
 
 test('a greeting schedule needs a direct request and preserves topic boundaries',()=>{
