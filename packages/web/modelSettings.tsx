@@ -12,7 +12,16 @@ export function ModelSettings({bridge,model,version,refresh}:{
   const [status,report]=useState('')
   const [busy,wait]=useState<'test'|'save'>()
   const testing=useRef<AbortController|null>(null)
-  useEffect(()=>()=>testing.current?.abort(),[])
+  useEffect(()=>{
+    function visibility() {
+      if (document.hidden) testing.current?.abort()
+    }
+    document.addEventListener('visibilitychange',visibility)
+    return ()=>{
+      document.removeEventListener('visibilitychange',visibility)
+      testing.current?.abort()
+    }
+  },[])
   useEffect(()=>{
     address(model?.base??'')
     rename(model?.model??'')
@@ -30,6 +39,7 @@ export function ModelSettings({bridge,model,version,refresh}:{
     report('')
     try {
       if (mode==='test') {
+        if (document.hidden) return
         testing.current=new AbortController()
         await bridge.testModel(input,version,testing.current.signal)
         report('连接成功。测试未更改已保存的配置。')
@@ -40,7 +50,7 @@ export function ModelSettings({bridge,model,version,refresh}:{
         report(remove?'已移除模型配置。':'已保存并启用。')
       }
     } catch (error) {
-      if (!testing.current?.signal.aborted) report(modelFailure(error))
+      report(testing.current?.signal.aborted?'已取消连接测试，未保存配置。':modelFailure(error))
     } finally {
       testing.current=null
       wait(undefined)
