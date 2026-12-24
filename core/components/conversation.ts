@@ -7,7 +7,20 @@ const refusal=/别记|不要记|不用记|别存|别保存|不要保存|别留�
 const sensitive=/密码|口令|密钥|验证码|身份证|银行卡|住址|地址|手机号|电话|邮箱|病历|诊断|抑郁|过敏|药物|api\s*key|token|https?:|@|\d{6}|sk-/i
 const namePattern=/^(?:我叫|我的名字是|我的昵称是|你可以叫我|叫我|请叫我|以后叫我|以后就叫我|我改名叫)\s*([\p{L}\p{N}· -]{1,24})$/u
 export const asksName=/我叫(?:什么|啥)|我的名字(?:是(?:什么|啥))?[呢吗？?。]*$|我是谁|我叫什么名字|记得我的名字/
-export const asksPreference=/我(?:最)?喜欢(?:什么|啥)|我的偏好/
+export function preferenceQuestion(text:string) {
+  const s=text.replace(/^(?:你)?(?:还)?(?:记得|知道|记不记得)/,'').replace(/[？?。 ]+$/,'')
+  if (/^我的偏好/.test(s)) return {negative:false,action:''}
+  const match=s.match(/^我(?:现在|最近)?(?:还|最)?(不再喜欢|不喜欢|喜欢|讨厌|(?:不再|不)?爱[吃喝])(.+)$/)
+  if (!match) return
+  const [,verb,object]=match
+  const negative=/^(?:不|讨厌)/.test(verb)
+  const action=verb.match(/[吃喝]$/)?.[0]??''
+  const topic=object.replace(/吗$/,'')
+  if (/^(什么|啥)(?:呢|呀|啊)?$/.test(topic))
+    return {negative,action}
+  if (/^[吃喝](什么|啥)(?:呢|呀|啊)?$/.test(topic)) return {negative,action:topic[0]}
+  if (object.endsWith('吗') && topic) return {specific:action+topic,negative,action}
+}
 export function styleRequest(text:string):Style|undefined {
   const s=text.replace(/^(?:请|以后|你能不能|能不能)/,'').replace(/[吧啊呀好吗呢。！？!? ]+$/,'')
   if (/^(?:简短一点|说短点|说短一点|简短点|少说点|说简单点)$/.test(s)) return '简短'
@@ -93,10 +106,14 @@ export function goal(value:string) {
   return lifeGoal(value) ?? value.match(upcoming)?.[1] ??
     value.match(/^(?:我(?:最近|目前|今年)?|(?:最近|目前|今年)我?)(?:正在准备|在准备|准备|正在备战|在备战|在复习|的目标是)(考研|高考|期末考试|考试|面试|答辩|比赛|驾考|雅思|托福|马拉松)(?:[，,。].*)?$/)?.[1]
 }
-const preferencePattern=/^我(?:一直|最|很|特别|比较|更|真的|从小就|现在|最近)?(不再喜欢|不喜欢|喜欢|讨厌)(.+?)(?:了)?$/
+const preferencePattern=/^我(?:一直|最|很|特别|比较|更|真的|从小就|现在|最近)?(不再喜欢|不喜欢|喜欢|讨厌|(?:不再|不)?爱[吃喝])(.+?)(?:了)?$/
+export function negativePreference(value:string) {
+  const verb=value.match(preferencePattern)?.[1]
+  return verb?/^(?:不|讨厌)/.test(verb):/不(?:再)?(?:偏好|习惯)/.test(value)
+}
 export function canLearn(m:Mind,text:string) {
   return !m.pausedMemory && !privateMessage(text) && text.length<=160 &&
-    !/[?？“”「」"\n]|假如|如果|要是|比如|据说|会不会|是不是|能不能|什么|怎么|为什么|谁|哪[个里]|[吗么呢][。！!]*$/.test(text)
+    !/[?？“”「」"\n]|假如|如果|要是|比如|据说|会不会|是不是|能不能|什么|啥|怎么|为什么|谁|哪[个里]|[吗么呢][。！!]*$/.test(text)
 }
 export function personalFact(m:Mind,text:string):Pick<Memory,'value'|'kind'>|undefined {
   if (!canLearn(m,text)) return
@@ -117,5 +134,6 @@ export function personalFact(m:Mind,text:string):Pick<Memory,'value'|'kind'>|und
 }
 
 export function preferenceTopic(value:string) {
-  return value.match(preferencePattern)?.[2]?.trim()
+  const match=value.match(preferencePattern)
+  if (match) return (match[1].match(/[吃喝]$/)?.[0]??'')+match[2].trim()
 }

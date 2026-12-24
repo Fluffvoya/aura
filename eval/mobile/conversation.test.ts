@@ -41,6 +41,43 @@ test('reversing a preference retires old references and retains boundaries',()=>
   assert.equal(m.prompt,undefined)
 })
 
+test('drink and food preferences can be corrected across equivalent phrasings',()=>{
+  const m=freshMind()
+  const old=say(m,'我爱喝咖啡')
+  const food=say(m,'我喜欢吃苹果',start+day)
+  const tea=say(m,'我最爱喝茶',start+2*day)
+  const current=say(m,'我现在不喜欢喝咖啡了',start+3*day)
+  assert.equal(m.memories.length,3)
+  assert.ok(!m.memories.some(x=>x.id===old.id))
+  const expect=(question:string,id:string)=>{
+    const prompt=preview(m,question,start+4*day)
+    assert.equal(prompt.source,id,question)
+    assert.doesNotMatch(JSON.stringify(prompt.messages),/我爱喝咖啡/)
+  }
+  expect('我还爱喝咖啡吗？',current.id)
+  expect('还记得我不爱喝什么吗？',current.id)
+  expect('我不喜欢什么？',current.id)
+  expect('我爱喝啥',tea.id)
+  expect('你知道我最爱喝什么吗？',tea.id)
+  expect('我喜欢吃什么？',food.id)
+  assert.equal(say(m,'我爱喝啥',start+4*day).source,tea.id)
+  assert.equal(m.memories.length,3)
+})
+
+test('preference questions never return an event or a preference with opposite polarity',()=>{
+  const m=freshMind()
+  say(m,'最近开始健身')
+  assert.equal(preview(m,'我喜欢健身吗？').source,undefined)
+  const liked=say(m,'我喜欢健身')
+  assert.equal(preview(m,'我喜欢健身吗？').source,liked.id)
+  assert.equal(preview(m,'我不喜欢什么？').source,undefined)
+  assert.equal(preview(m,'我爱吃什么？').source,undefined)
+  const negative=say(m,'我不爱吃苹果')
+  const drink=say(m,'我爱喝苹果汁')
+  assert.equal(preview(m,'我喜欢喝什么？').source,drink.id)
+  assert.equal(preview(m,'我不喜欢吃什么？').source,negative.id)
+})
+
 test('exact preference questions support one character and distinguish related topics',()=>{
   const m=freshMind()
   say(m,'我很喜欢猫')
