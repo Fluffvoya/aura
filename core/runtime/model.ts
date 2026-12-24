@@ -1,6 +1,6 @@
 import type { ModelInput, ModelSettings } from '../../packages/contracts/model.ts'
 import type { Mind, Turn } from '../../packages/contracts/mind.ts'
-import {canGreet,privateMessage,invitationReply} from '../components/conversation.ts'
+import {canGreet,privateMessage,invitationReply,personalFact} from '../components/conversation.ts'
 import {summary} from '../components/continuity.ts'
 import { feeling } from '../components/mind.ts'
 
@@ -67,11 +67,23 @@ export function modelPrompt(m:Mind,turn:Turn,context:string|undefined,config:Mod
     // A user can save a turn after later replies already used it as context.
     // Exclude those replies too, even if the original is outside the window.
     const privateIds=new Set(m.memories.map(x=>x.id))
-    for (const t of m.turns) {
-      if (t.local || t.source || t.reason==='已失效' || t.reason==='等待明确确认' ||
-          t.history?.some(id=>privateIds.has(id))) privateIds.add(t.id)
+    // Older profiles can contain unlinked restatements, even after the
+    // original was forgotten. Classify without learning or mutating the profile.
+    const classifier=m.pausedMemory?{...m,pausedMemory:false}:m
+    // Only parse turns reachable from the four candidates for this request.
+    const candidates=m.turns.slice(-4)
+    const needed=new Set(candidates.map(t=>t.id))
+    for (let i=m.turns.length-1;i>=0;i--) {
+      const t=m.turns[i]
+      if (needed.has(t.id)) for (const id of t.history??[]) needed.add(id)
     }
-    for (const t of m.turns.slice(-4)) {
+    for (const t of m.turns) {
+      if (!needed.has(t.id)) continue
+      if (t.local || t.source || t.reason==='已失效' || t.reason==='等待明确确认' ||
+          t.history?.some(id=>privateIds.has(id)) ||
+          !privateIds.has(t.id) && !t.tool && personalFact(classifier,t.text)) privateIds.add(t.id)
+    }
+    for (const t of candidates) {
       if (privateIds.has(t.id)) continue
       messages.push({role:'user',content:t.text.slice(0,800)},{role:'assistant',content:t.reply.slice(0,800)+(t.tool?(t.resolution==='saved'?'（本地已确认保存）':t.resolution==='cancelled'?'（已取消）':'（没有写入回执）'):'')})
       history.push(t.id)
