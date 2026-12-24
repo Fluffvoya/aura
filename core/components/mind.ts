@@ -1,6 +1,6 @@
 import type { Mind, MindAction, Tone, Memory, Turn } from '../../packages/contracts/mind.ts'
 
-import { mention, canGreet, greetingTime, greetingReceipt, quietRequest, quietDeadline, allowedTopic, declinedTopic, invitationReply, asksName, preferenceQuestion, negativePreference, personalFact, preferenceTopic, privateMessage, upcoming, goal, relation } from './conversation.ts'
+import { mention, canGreet, greetingTime, greetingReceipt, quietRequest, quietDeadline, allowedTopic, declinedTopic, invitationReply, asksName, preferenceQuestion, negativePreference, personalFact, preferenceTopic, topicKey, privateMessage, upcoming, goal, relation } from './conversation.ts'
 
 import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
@@ -61,12 +61,6 @@ const groups=[
   ['旅行','旅游','出游'],['烹饪','做饭','下厨'],['音乐','听歌','听曲'],
   ['绘画','画画','作画'],['睡觉','睡眠','入睡'],['加班','延时工作']
 ]
-// Only interchangeable terms can supersede a preference. Related activities
-// such as morning and evening runs remain separate facts.
-export function topicKey(text:string) {
-  return text.replace(/(?:遛弯|漫步)$/,'散步').replace(/^单车$/,'自行车')
-    .replace(/影片$/,'电影').replace(/看书$/,'阅读').replace(/下厨$/,'做饭')
-}
 function preferenceKey(value:string) {
   const topic=preferenceTopic(value)
   return topic && topicKey(topic)
