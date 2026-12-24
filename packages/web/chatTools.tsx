@@ -1,8 +1,8 @@
-import type {Snapshot,Management,Profile} from '../contracts/calendar.ts'
+import type {Snapshot,Management} from '../contracts/calendar.ts'
 import type {Turn} from '../contracts/mind.ts'
-import {localResults,dueAlarms,dueTasks} from '../../core/components/chat.ts'
-import {local,dayKey} from './util.ts'
-import {useMemo,useState} from 'react'
+import {localResults,dueAlarms} from '../../core/components/chat.ts'
+import {local} from './util.ts'
+import {useMemo} from 'react'
 
 const stamp=(at:number)=>local(at).replace('T',' ')
 export function ToolCard({turn,data,busy,save,cancel}:{turn:Turn;data:Snapshot;busy:boolean;save:()=>void;cancel:()=>void}) {
@@ -29,10 +29,7 @@ export function ToolCard({turn,data,busy,save,cancel}:{turn:Turn;data:Snapshot;b
   </section>
 }
 
-export function Notices({data,busy,manage,profile,open}:{data:Snapshot;busy:boolean;manage:(a:Management)=>void;profile:Profile;open:()=>void}) {
-  const key='aura-task-quiet-'+profile
-  const [quiet,silence]=useState(()=>localStorage.getItem(key))
-  const today=dayKey(new Date())
+export function Notices({data,busy,manage}:{data:Snapshot;busy:boolean;manage:(a:Management)=>void}) {
   const [alarm,...others]=dueAlarms(data,Date.now())
   if (alarm) return <section className="chat-tool" role="status">
     <strong>日程提醒 · {alarm.title}</strong>
@@ -40,11 +37,5 @@ export function Notices({data,busy,manage,profile,open}:{data:Snapshot;busy:bool
     <div className="actions">{[10,0].map(minutes=><button key={minutes} disabled={busy}
       onClick={()=>manage({type:'alarm',id:alarm.id,minutes})}>{minutes?'稍后 10 分钟':'知道了'}</button>)}</div>
   </section>
-  const tasks=dueTasks(data,Date.now())
-  if (!tasks.length||quiet===today) return null
-  return <section className="chat-tool" role="status">
-    <div>有 {tasks.length} 项待办已到截止或跟进日期。要看看「{tasks[0].title}」吗？</div>
-    <div className="actions"><button disabled={busy} onClick={open}>查看待办</button>
-      <button onClick={()=>{silence(today);localStorage.setItem(key,today)}}>今天不再提示</button></div>
-  </section>
+  return null
 }
