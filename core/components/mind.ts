@@ -1,6 +1,6 @@
 import type { Mind, MindAction, Tone, Memory, Turn } from '../../packages/contracts/mind.ts'
 
-import { invitationReply, asksName, asksPreference, personalFact, preferenceTopic, privateMessage, styleRequest, upcoming, goal, relation } from './conversation.ts'
+import { mention, canGreet, declinedTopic, invitationReply, asksName, asksPreference, personalFact, preferenceTopic, privateMessage, styleRequest, upcoming, goal, relation } from './conversation.ts'
 
 import {continuation,detail} from './continuity.ts'
 const hour=3600000
@@ -75,11 +75,14 @@ function associate(m:Mind,text:string) {
 }
 
 function retrieve(m:Mind,text:string,now:number) {
+  let named=false
   const people=m.memories.filter(item=>{
     const person=item.kind==='关系' && relation(item.value)
-    return person && text.includes(person.person)
+    if (!person || !text.includes(person.person)) return false
+    named=true
+    return mention(text,person)
   })
-  if (people.length) return people.length===1?people[0]:null
+  if (named) return people.length===1?people[0]:null
   const active=m.memories.filter(item=>{
     const key=!item.closed && item.kind==='经历' && goal(item.value)
     return key && text.includes(key)
@@ -100,7 +103,7 @@ function retrieve(m:Mind,text:string,now:number) {
     else if (name || preference) score=item.kind===(name?'称呼':'偏好')?4:0
     if (!score && !general) continue
     if (general || name || preference)
-      score+=.2/(1+Math.max(0,now-item.at)/hour)+(item.pinned ? .35 : 0)
+      score+=.2/(1+Math.max(0,now-item.at)/hour)
     if (score>high) { high=score; best=item; tied=false }
     else if (score===high) tied=true
   }
@@ -117,7 +120,8 @@ export function prepareTurn(m:Mind,action:Extract<MindAction,{type:'say'}>,now:n
   const text=required(action.text)
   const tone=action.tone??sense(text)
   if (typeof tone!=='string' || !Object.hasOwn(impulses,tone)) throw Error('invalid')
-  const style=styleRequest(text)??m.style
+  const cue=styleRequest(text.replace(/^(?:今天|这次|现在|这会儿)[，, ]*/,''))
+  const style=cue??m.style
   const previous=m.turns.at(-1)
   const recent=previous && now>=previous.at && now-previous.at<20*60000
   const turn:Turn={id:crypto.randomUUID(),text,tone,at:now,style,explicit:!!action.tone,reply:'',reason:''}
@@ -130,13 +134,19 @@ export function prepareTurn(m:Mind,action:Extract<MindAction,{type:'say'}>,now:n
   }
   // Collect possible evidence only. The runtime handles replies and local tool cards.
   if (context) turn.source=context.id
-  else if (!turn.local && !invitationReply(text) && !styleRequest(text) &&
+  else if (!turn.local && !invitationReply(text) && !cue &&
     !/别提|不要提|不想聊|别联想|不要联想|^(不是|不对|猜错了|忘记|忘掉|删除)/.test(text)) {
     const fact=personalFact(m,text)
     if (fact?.kind==='称呼' || fact?.kind==='偏好') return turn
     if (fact?.kind==='关系' || fact && goal(fact.value)) return turn
     const link=continuation(m,text,now)
     if (link) { turn.source=link.item.id; return turn }
+    if (recent && previous.source && !previous.local && !previous.tool &&
+        /^(?:后来呢|然后呢|还有呢|你怎么看|那我该怎么办|那件事呢|接着说|继续说)[呀啊呢吧。！？!? ]*$/.test(text) &&
+        m.memories.some(x=>x.id===previous.source && !x.declined)) {
+      turn.source=previous.source
+      return turn
+    }
     const direct=retrieve(m,text,now)
     if (direct===null) return turn
     const match=direct?undefined:associate(m,text)
@@ -146,7 +156,7 @@ export function prepareTurn(m:Mind,action:Extract<MindAction,{type:'say'}>,now:n
       turn.source=m.memories.find(x=>x.kind==='称呼')?.id
     if (!turn.source && recent && /^(刚才|上一句|我刚才|我刚刚).*(说了什么|说的是什么|说什么)/.test(text))
       turn.source=previous.id
-    if (!turn.source && m.prompt?.text && now-m.prompt.at<24*hour &&
+    if (!turn.source && m.prompt?.text && canGreet(m,now) &&
       /^(?:嗯+|好呀|还好|还行|挺好|挺顺利|很顺利|不太顺利|结束了|通过了|没过|过了|聊聊吧|可以聊聊)[的啊呀呢吧。！! ]*$/.test(text))
       turn.source=m.prompt.source
   }
@@ -160,6 +170,7 @@ function unlink(m:Mind,id:string) {
     invalid.add(t.id)
     delete t.history
     delete t.engine
+    delete t.greeting
     delete t.source
     delete t.tool
     t.reply=''
@@ -168,6 +179,8 @@ function unlink(m:Mind,id:string) {
 }
 // Learn only from user input, never from generated text.
 export function appendTurn(m:Mind,turn:Turn,context?:string) {
+  // Keep the visible question with its answer. It shares the original source's lifetime.
+  if (m.prompt?.text && m.prompt.source===turn.source && canGreet(m,turn.at)) turn.greeting=m.prompt.text
   const fact=personalFact(m,turn.text)
   const link=turn.source && !turn.local && !turn.tool && continuation(m,turn.text,turn.at,context)
   if (link && link.item.id===turn.source) {
@@ -179,13 +192,25 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
     if (link.closed) item.closed=true
   }
   const decline=invitationReply(turn.text)
-  if (decline && m.prompt) {
-    const item=m.memories.find(x=>x.id===m.prompt!.source)
-    if (decline==='never' && item) item.declined=true
-    m.quietUntil=turn.at+24*hour
+  if (decline) {
+    if (decline==='never') {
+      const topic=declinedTopic(turn.text)
+      const last=m.turns.at(-1)
+      const recent=last && turn.at>=last.at && turn.at-last.at<20*60000
+      const source=m.prompt?.text && canGreet(m,turn.at)?m.prompt.source:
+        recent?last.source??last.id:undefined
+      if (topic) {
+        const synonyms=groups.find(g=>g.includes(topic))??[topic]
+        for (const x of m.memories) if (synonyms.some(word=>x.value.includes(word))) x.declined=true
+      } else {
+        const item=m.memories.find(x=>x.id===source)
+        if (item) item.declined=true
+      }
+    }
+    m.quietUntil=Math.max(m.quietUntil,turn.at+24*hour)
   }
   const request=styleRequest(turn.text)
-  if (request) m.style=request
+  if (request && !turn.local) m.style=request
   const person=fact?.kind==='关系' && relation(fact.value)
   const duplicate=fact && m.memories.some(x=>{
     if (x.closed) return false
@@ -309,7 +334,7 @@ export function reflect(m:Mind,now:number) {
     now-x.at>=24*hour&&(!x.asked||now-x.asked>=7*24*hour) &&
     (!upcoming.test(x.value) || now-x.at<72*hour && x.asked===undefined))
     .sort((a,b)=>Number(upcoming.test(b.value))-Number(upcoming.test(a.value)) ||
-      Number(b.pinned)-Number(a.pinned)||b.at-a.at)[0]
+      b.at-a.at)[0]
   if (item) {
     m.prompt={source:item.id,at:now}
     m.lastPrompt=item.asked=now

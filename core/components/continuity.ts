@@ -1,5 +1,5 @@
 import type {Mind,Memory} from '../../packages/contracts/mind.ts'
-import {goal,relation,privateMessage,canLearn} from './conversation.ts'
+import {goal,relation,mention,privateMessage,canLearn,canGreet} from './conversation.ts'
 
 const day=86400000
 export function timeline(m:Mind,item:Memory) {
@@ -43,12 +43,13 @@ export function continuation(m:Mind,text:string,now:number,context?:string) {
   for (const item of m.memories) {
     if (context && item.id!==context || item.closed || privateMessage(item.value)) continue
     const person=item.kind==='关系' && relation(item.value)
-    if (person && value.startsWith(person.person) &&
-      /^(?:今天|昨天|最近|刚|也|很|最)?(?:喜欢|讨厌|养了|毕业了|搬家了|入职了|考上了|在准备|通过了)/.test(value.slice(person.person.length)))
+    const who=person?mention(value,person):undefined
+    if (who?.subject &&
+      /^(?:今天|昨天|最近|刚|也|很|最)?(?:喜欢|讨厌|养了|毕业了|搬家了|入职了|考上了|在准备|通过了)/.test(who.rest))
       hits.push({item,closed:false})
     const key=item.kind==='经历' && goal(item.value)
     if (!key || now<item.at || (!context && now-item.at>45*day)) continue
-    const answering=m.prompt?.source===item.id && m.prompt.text && now-m.prompt.at<day
+    const answering=m.prompt?.source===item.id && m.prompt.text && canGreet(m,now)
     const state=(answering || context) && /^(?:结束了|通过了|没过|过了|取消了)$/.test(value)
       ?'done':progress(value,key)
     if (state) hits.push({item,closed:state==='done'})

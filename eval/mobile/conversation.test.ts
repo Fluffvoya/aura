@@ -24,6 +24,7 @@ test('reversing a preference retires old references and retains boundaries',()=>
   const old=say(m,'我特别喜欢咖啡')
   applyMind(m,{type:'pin',id:old.id},start)
   reflect(m,start+day)
+  m.prompt!.text='最近怎么样？'
   say(m,'别再提这件事了',start+day)
   const cited=say(m,'我喜欢什么？',start+day)
   assert.equal(cited.source,old.id)
@@ -140,6 +141,7 @@ test('plain wording controls style and declines a pending check-in',()=>{
   say(m,'我在准备比赛')
   reflect(m,start+day)
   assert.ok(m.prompt)
+  m.prompt!.text='最近怎么样？'
   say(m,'别再提这件事了',start+day)
   assert.equal(m.memories[0].declined,true)
   reflect(m,start+10*day)
@@ -219,4 +221,108 @@ test('legacy defaults allow initiative but prior refusals stay in effect',()=>{
   reflect(m,start+10*day)
   assert.equal(m.prompt?.source,next.id)
   assert.equal(m.memories[1].declined,true)
+})
+
+test('a busy user gets space even without an outstanding invitation',()=>{
+  const m=freshMind()
+  say(m,'我喜欢摄影')
+  say(m,'多问点')
+  say(m,'昨天见到了老朋友')
+  const response=preview(m,'我现在在忙',start+day)
+  assert.match(response.messages[0].content,/本轮避免追问/)
+  assert.doesNotMatch(JSON.stringify(response.messages),/老朋友|顺着话题提问/)
+  say(m,'我现在在忙',start+day)
+  reflect(m,start+day+5*3600000)
+  assert.equal(m.prompt,undefined)
+  reflect(m,start+2*day)
+  assert.ok(m.prompt)
+})
+
+test('explicit topics and their synonyms can be declined independently of an invitation',()=>{
+  const m=freshMind()
+  say(m,'我喜欢摄影')
+  const other=say(m,'我喜欢听歌')
+  reflect(m,start+day)
+  m.prompt!.text='最近听到什么喜欢的歌了吗？'
+  say(m,'以后别主动聊拍照了',start+day)
+  assert.equal(m.memories[1].declined,true)
+  assert.ok(!m.memories[0].declined)
+  reflect(m,start+9*day)
+  assert.equal(m.prompt?.source,other.id)
+})
+
+test('an unsent greeting cannot become the subject of a refusal or resolve a short answer',()=>{
+  const m=freshMind()
+  say(m,'我在准备考试')
+  reflect(m,start+day)
+  assert.ok(m.prompt)
+  say(m,'以后别主动聊这个',start+day)
+  assert.ok(!m.memories[0].declined)
+  reflect(m,start+9*day)
+  m.prompt!.text='考试顺利吗？'
+  say(m,'通过了',start+9*day+12*3600000)
+  assert.ok(!m.memories[0].closed)
+})
+
+test('temporary requests leave long-term conversational preferences intact',()=>{
+  const m=freshMind()
+  say(m,'多问点')
+  assert.equal(say(m,'这次说短点').style,'简短')
+  assert.equal(say(m,'想聊聊假期').style,'探索')
+})
+
+test('a short follow-up keeps recent context, and a refusal ends it',()=>{
+  const m=freshMind()
+  const hobby=say(m,'我喜欢看电影')
+  assert.equal(say(m,'我喜欢什么？').source,hobby.id)
+  assert.equal(preview(m,'然后呢？',start+21*60000).source,undefined)
+  assert.equal(say(m,'然后呢？').source,hobby.id)
+  say(m,'以后别主动聊这个')
+  assert.equal(m.memories[0].declined,true)
+  assert.equal(say(m,'接着说').source,undefined)
+})
+
+test('old pins do not decide which topic Aura brings up',()=>{
+  const m=freshMind()
+  const old=say(m,'我喜欢弹琴')
+  applyMind(m,{type:'pin',id:old.id},start)
+  const recent=say(m,'我喜欢读书',start+day)
+  reflect(m,start+2*day)
+  assert.equal(m.prompt?.source,recent.id)
+})
+
+test('two consecutive questions leave room for a reply without another question',()=>{
+  const m=freshMind()
+  say(m,'今天去了海边').reply='天气好吗？'
+  say(m,'很好').reply='看到日落了吗？'
+  assert.match(preview(m,'看到了').messages[0].content,/本轮避免追问/)
+  assert.doesNotMatch(preview(m,'接着问').messages[0].content,/本轮避免追问/)
+})
+
+test('answered greetings remain in the conversation and disappear with their source',()=>{
+  const m=freshMind()
+  const event=say(m,'明天有面试')
+  reflect(m,start+day)
+  m.prompt!.text='面试怎么样了？'
+  const response=say(m,'挺顺利的',start+day)
+  assert.equal(response.greeting,'面试怎么样了？')
+  applyMind(m,{type:'forget',id:event.id},start+day)
+  assert.equal(response.greeting,undefined)
+})
+
+test('Aura can skip a check-in without leaking control text or retrying',async t=>{
+  globalThis.indexedDB=new IDBFactory()
+  let now=start
+  const a=await connect('local',undefined,false,()=>now)
+  let calls=0
+  t.mock.method(globalThis,'fetch',async()=>Response.json({choices:[{message:{content:++calls===1?'好呀':'[SKIP]'}}]}))
+  await a.configureModel({base:'http://localhost/v1',model:'test',history:true,memory:true,contextual:true,enabled:true},0)
+  await a.converse({type:'say',text:'我喜欢摄影'},1)
+  now+=day
+  await a.reconcile()
+  const {mind}=await a.read()
+  for(let i=0;i<2;i++) await a.followUp(mind.version,new AbortController().signal)
+  assert.equal(calls,2)
+  assert.equal((await a.read()).mind.prompt?.text,undefined)
+  a.close()
 })

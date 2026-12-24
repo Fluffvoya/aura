@@ -13,7 +13,7 @@ import { addDays, dayKey, local } from './util.ts'
 import { instant, expand, DAY } from '../../core/components/time.ts'
 import type { AuraBridge, Change, Editor, Draft, Management, Entry, Preview, Profile, Snapshot } from '../contracts/calendar.ts'
 const Companion=lazy(async()=>({default:(await import('./companion.tsx')).Companion}))
-import { dueAlarms } from '../../core/components/chat.ts'
+import { dueAlarms, dueTasks } from '../../core/components/chat.ts'
 const Notices=lazy(async()=>({default:(await import('./chatTools.tsx')).Notices}))
 import type { Turn } from '../contracts/mind.ts'
 import { Icon } from './presence.tsx'
@@ -202,21 +202,25 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
     channel.close()
     setData(await bridge.read())
   }
+  const [composing,setComposing]=useState(false)
   const pending=data?.mind.prompt
   useEffect(()=>{
-    if (!pending || pending.text || pending.attempted || route!=='chat' || settings || busy || draft || !data?.model?.contextual) return
+    if (composing || !pending || pending.text || pending.attempted || route!=='chat' || settings || busy || draft || !data?.model?.contextual) return
     const controller=new AbortController()
     const start=()=>{
-      if (document.hidden) return
-      document.removeEventListener('visibilitychange',start)
+      if (document.hidden || controller.signal.aborted) return
       void bridge.followUp(data.mind.version,controller.signal).then(()=>{
         if (!controller.signal.aborted) return refreshMind()
       }).catch(()=>{/* An unsolicited greeting can be skipped. */})
     }
-    document.addEventListener('visibilitychange',start)
+    const visibility=()=>{
+      if (document.hidden) controller.abort()
+      else start()
+    }
+    document.addEventListener('visibilitychange',visibility)
     start()
-    return ()=>{controller.abort();document.removeEventListener('visibilitychange',start)}
-  },[pending?.at,pending?.text,route,settings,busy,draft,data?.mind.version])
+    return ()=>{controller.abort();document.removeEventListener('visibilitychange',visibility)}
+  },[composing,pending?.at,pending?.text,route,settings,busy,draft,data?.mind.version])
   function converse(action:MindAction,done?:()=>void) {
     if (!data) return
     if (action.type==='say' && !data.model?.enabled) {configure(true);return}
@@ -354,6 +358,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
   const fields = preview
     ? preview.change.action === 'remove' ? preview.original : preview.change.draft
     : draft?.draft
+  const due=data && route==='toolbox'?dueTasks(data,Date.now()):[]
   const core=route==='chat'
   const utility=Object.hasOwn(utilities,route)
   const menuOpen=settings || route!=='chat'
@@ -417,7 +422,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
       <button onClick={()=>go('toolbox')}><Icon name="back"/>工具</button> / {routes[route]}
     </div>}
     {core && error && <aside role="alert">{error}</aside>}
-    {data && <div className="companion-page" hidden={settings || !core || !!draft}><Suspense fallback={<p>正在打开对话…</p>}><Companion data={data} save={saveTool} notices={<Notices data={data} busy={busy} profile={profile} manage={manage} open={()=>go('assistant')}/>} model={data.model} partial={partial} stop={stop} m={data.mind} act={converse} busy={busy}/></Suspense></div>}
+    {data && <div className="companion-page" hidden={settings || !core || !!draft}><Suspense fallback={<p>正在打开对话…</p>}><Companion onComposing={setComposing} data={data} save={saveTool} notices={<Notices data={data} busy={busy} manage={manage}/>} partial={partial} stop={stop} act={converse} busy={busy}/></Suspense></div>}
     {!draft && route==='toolbox' && <div className="space">
       <h1>工具</h1><p>工具资料与私人对话分开保存。</p>
       {data && <label><input type="checkbox" checked={!data.toolsPaused} disabled={busy} onChange={e=>{
@@ -431,6 +436,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
           await refresh()
         })
       }}/> 工具自动运行 · 网页检查、定时周报和日历提醒</label>}
+      {!!due.length && <button className="entry" onClick={()=>go('assistant')}>到期或待跟进 · {due.length} 项</button>}
       {data?.recovery && <button className="entry" onClick={()=>{
         if (!data.recovery) return
         draftKey.current=data.recovery.key
