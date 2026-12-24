@@ -9,7 +9,7 @@ export type Turn = {
   tool?:ChatTool; resolution?:'saved'|'cancelled'
   id:string; at:number; text:string; reply:string; tone:Tone
   local?:boolean; engine?:'model'|'fallback'; history?:string[]
-  originalText?:string; greeting?:string; source?:string; reason:string; style:Style; explicit:boolean; volume?:Volume
+  quietEnd?:number; originalText?:string; greeting?:string; source?:string; reason:string; style:Style; explicit:boolean; volume?:Volume
 }
 export type Memory = {
   id:string; at:number; value:string; revision:number

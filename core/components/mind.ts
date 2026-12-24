@@ -1,6 +1,6 @@
 import type { Mind, MindAction, Tone, Memory, Turn } from '../../packages/contracts/mind.ts'
 
-import { mention, canGreet, greetingTime, greetingReceipt, allowedTopic, declinedTopic, invitationReply, asksName, preferenceQuestion, negativePreference, personalFact, preferenceTopic, privateMessage, upcoming, goal, relation } from './conversation.ts'
+import { mention, canGreet, greetingTime, greetingReceipt, quietRequest, quietDeadline, allowedTopic, declinedTopic, invitationReply, asksName, preferenceQuestion, negativePreference, personalFact, preferenceTopic, privateMessage, upcoming, goal, relation } from './conversation.ts'
 
 import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
@@ -319,10 +319,13 @@ export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) 
   switch (a.type) {
     case 'greetingWindow': {
       const text=required(a.text)
-      const reply=greetingReceipt(text)
+      const quietEnd=quietRequest(text,now)
+      const reply=quietEnd===undefined?greetingReceipt(text):quietEnd===0?
+        '已取消临时免打扰。原有问候时段、话题限制和忙碌时的暂停仍然有效。':
+        '已暂停主动问候至当地时间 '+new Date(Math.max(quietEnd,quietDeadline(m))).toLocaleDateString('zh-CN')+' 零点。日程提醒照常。'
       if (!reply) throw Error('invalid')
       m.turns.push({id:crypto.randomUUID(),text,at:now,tone:'平静',explicit:false,style:m.style,
-        local:true,reason:'问候时间',reply})
+        local:true,reason:'问候时间',reply,...(quietEnd===undefined?{}:{quietEnd})})
       delete m.prompt
       break
     }
