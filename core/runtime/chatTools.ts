@@ -41,15 +41,30 @@ export function chatTools(s:Access) {
   ]
 }
 
+function cnNumber(value:string) {
+  const digits='零一二三四五六七八九'
+  const [a,b]=value.replace('两','二').split('十')
+  return String(b===undefined?digits.indexOf(a):(a?digits.indexOf(a):1)*10+digits.indexOf(b))
+}
+
 // Only recover an unambiguous one-off reminder when a gateway silently ignores tools.
 export function explicitReminder(text:string,s:Access,now:number):Extract<ChatTool,{kind:'schedule'}>|undefined {
-  if (!writable(s)||/不要|不用|取消|别|每|提前|推迟|更改|修改|改到/.test(text)) return
-  const digits='零一二三四五六七八九'
-  const normalized=text.replace(/\s+/g,'').replace(/([一二两]?十[一二三四五六七八九]?|[一二两三四五六七八九])(?=点)/g,h=>{
-    const [a,b]=h.replace('两','二').split('十')
-    return String(b===undefined?digits.indexOf(a):(a?digits.indexOf(a):1)*10+digits.indexOf(b))
-  })
-  const m=normalized.match(/^(?:Aura[，,！!]?|请|你可以|能不能|帮我|给我|安排一下|安排|设置|提醒我)*((?:今天|明天|后天)(?:早上|上午|下午|晚上)?\d{1,2}(?:点半?|[:：]\d{2}))(?:的提醒吗?[？?，,。]+\1|[，,]?提醒我|[，,])(?:我有一个|我有一节|我有|我要|去)?([^，,。！？?]+)[。！]?$/i)
+  const calendar=writable(s)
+  if (!calendar||/不要|不用|取消|别|每|提前|推迟|更改|修改|改到/.test(text)) return
+  const normalized=text.replace(/([一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])(?=\s*(?:分钟|小时))/g,cnNumber)
+  const relative=normalized.trim().match(/^(?:Aura[，,！!]?\s*)?(?:请)?(?:帮我|给我)?\s*(\d{1,4}\s*分钟|(?:\d{1,2}|半)\s*小时)以?后[，,\s]*提醒我[，,\s]*([^，,。！？?]+)[。！!]?$/i)
+  if (relative) {
+    const [,delay,body]=relative
+    const minutes=delay.startsWith('半')?30:parseInt(delay,10)*(delay.endsWith('小时')?60:1)
+    if (!minutes||/提醒|分钟|小时|[零一二两三四五六七八九十\d]点|\d[:：]|明天|后天|今天/.test(body)) return
+    // Calendar cards show whole minutes. Never round a short delay down into the past.
+    const start=(Math.ceil(now/60000)+minutes)*60000
+    const draft={title:body.trim(),start,end:start+3600000,zone:deviceZone(),reminder:0,details:{calendar:calendar.id}}
+    try { checkDraft(draft) } catch { return }
+    return {kind:'schedule',draft}
+  }
+  const compact=text.replace(/\s+/g,'').replace(/([一二两]?十[一二三四五六七八九]?|[一二两三四五六七八九])(?=点)/g,cnNumber)
+  const m=compact.match(/^(?:Aura[，,！!]?|请|你可以|能不能|帮我|给我|安排一下|安排|设置|提醒我)*((?:今天|明天|后天)(?:早上|上午|下午|晚上)?\d{1,2}(?:点半?|[:：]\d{2}))(?:的提醒吗?[？?，,。]+\1|[，,]?提醒我|[，,])(?:我有一个|我有一节|我有|我要|去)?([^，,。！？?]+)[。！]?$/i)
   if (!m||!text.includes('提醒')||/点|提醒|[0-9][:：]|分钟|小时/.test(m[2])) return
   try {
     const d=propose(m[1]+' '+m[2]+' 提前0分钟提醒',now)
