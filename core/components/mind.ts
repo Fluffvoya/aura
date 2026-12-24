@@ -4,7 +4,7 @@ import { mention, canGreet, allowedTopic, declinedTopic, invitationReply, asksNa
 
 import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
-import {continuation,detail,restorePause,samePet,eventWindow} from './continuity.ts'
+import {continuation,detail,restorePause,samePet,eventWindow,progressCorrection} from './continuity.ts'
 const hour=3600000
 export const freshMind=():Mind=>({
   version:0,turns:[],memories:[],style:'倾听',quietUntil:0,lastPrompt:0
@@ -311,6 +311,29 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
 
 export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) {
   switch (a.type) {
+    case 'correctProgress': {
+      const change=progressCorrection(m,a.text,now)
+      if (!change || !change.last || change.last.id!==a.id) throw Error('stale')
+      const {last,item,value,closed,paused}=change
+      if (m.prompt?.source===item.id) delete m.prompt
+      last.originalText??=last.text
+      last.text=value
+      last.tone=sense(value)
+      last.explicit=false
+      last.reply=''
+      last.reason='已修正'
+      delete last.history
+      delete last.engine
+      delete last.greeting
+      last.source=item.id
+      item.at=last.at=now
+      item.revision++
+      if (closed) item.closed=true
+      else delete item.closed
+      if (paused) item.paused=true
+      else delete item.paused
+      break
+    }
     case 'revisit': {
       const item=m.memories.find(x=>x.id===a.id)
       if (!item || typeof a.enabled!=='boolean') throw Error('invalid')

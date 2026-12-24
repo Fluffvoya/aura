@@ -6,7 +6,7 @@ import { library, pack, unpack, validateLibrary } from './backup.ts'
 import { applyAssistant, deadline, emptyAssistant, recordCheck, watchURL } from '../components/assistant.ts'
 import { generateBrief } from '../components/brief.ts'
 import { restoreAssistant, textHash } from './assistantBackup.ts'
-import {summary} from '../components/continuity.ts'
+import {summary,progressCorrection} from '../components/continuity.ts'
 import { canGreet, privateMessage } from '../components/conversation.ts'
 import { forgetRequest } from '../components/forget.ts'
 import { applyMind, appendTurn, prepareTurn, freshMind, migrateInitiative, reflect } from '../components/mind.ts'
@@ -155,7 +155,7 @@ export async function connect(profile: Profile, password: string | undefined, se
       if (action.type==='say') {
         const {m,config,access}=await run('readonly',s=>{
           if (s.mind.version!==version) throw Error('stale')
-          if (forgetRequest(s.mind,action.text)) throw Error('modelPrivate')
+          if (forgetRequest(s.mind,action.text) || progressCorrection(s.mind,action.text,at)) throw Error('modelPrivate')
           if (!s.provider?.enabled) throw Error('modelMissing')
           if (action.local || (!s.provider.contextual && privateMessage(action.text))) throw Error('modelPrivate')
           if (action.context && !s.provider.memory) throw Error('modelScope')

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Mind, MindAction } from '../contracts/mind.ts'
 import { Icon, Presence } from './presence.tsx'
 import { canGreet } from '../../core/components/conversation.ts'
+import { progressCorrection } from '../../core/components/continuity.ts'
 import { forgetRequest } from '../../core/components/forget.ts'
 import { ToolCard } from './chatTools.tsx'
 import type { Snapshot } from '../contracts/calendar.ts'
@@ -33,7 +34,7 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
             {t.greeting && <div className="answer"><Icon name="star"/><div className="reply">{t.greeting}</div></div>}
             <div className="mine">{t.text}</div>
 
-            {t.reason==='已失效'?<small>这条回复已失效</small>:
+            {t.reason==='已修正'?<small>进展已修正</small>:t.reason==='已失效'?<small>这条回复已失效</small>:
               <div className="answer"><Icon name="star"/><div className="reply">
                 {t.resolution?null:t.reply}
                 {t.tool && <ToolCard turn={t} data={data} busy={busy} save={()=>save(t)} cancel={()=>act({type:'cancelTool',id:t.id})}/>}
@@ -50,6 +51,14 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
     <form className="composer" onSubmit={e=>{
       e.preventDefault()
       if (!input.trim()||busy) return
+      const change=progressCorrection(m,input,Date.now())
+      if (change) {
+        if (!change.last) return setNotice(change.error)
+        if (window.confirm('将“'+change.last.text+'”修正为“'+change.value+'”？旧回复会移除。原话保留在本机，已外发的内容无法撤回。')) {
+          act({type:'correctProgress',id:change.last.id,text:input},()=>update(''))
+        }
+        return
+      }
       const request=forgetRequest(m,input)
       if (request) {
         if ('error' in request) return setNotice(request.error)
