@@ -149,7 +149,7 @@ export function mention(text:string,person:{person:string;role:string}) {
   if (household) return household.role===canonicalRole(person.role)?household:undefined
   let at=text.indexOf(person.person)
   if (/^[A-Za-z]+$/.test(person.person)) {
-    // A longer name may precede a separate mention ("Anna 和 Ann").
+    // A longer name may precede a separate mention ("Anna and Ann").
     while (at>=0 && (/[A-Za-z0-9_]/.test(text.charAt(at-1)) ||
         /[A-Za-z0-9_]/.test(text.charAt(at+person.person.length)))) {
       at=text.indexOf(person.person,at+1)

@@ -34,7 +34,7 @@ export function forgetRequest(m:Mind,text:string):undefined|{item:Memory}|{error
   const target=literal.replace(/^关于/,'').replace(/(?:这件事|这事|这条记忆|的记忆)?吧?$/,'').trim()
   if (!target || /^(?:这|那|我|它|这条|那条|这个|那个|全部|所有.*|一切)$|[，,。！!、\n]/.test(target))
     return {error:'请一次指定一条要忘记的记忆，尽量用原话。'}
-  // "吧" may be part of a noun (酒吧), not a request particle.
+  // The final character can also be part of a noun, such as the Chinese word for "bar".
   const hits=m.memories.filter(item=>matches(item,literal) || matches(item,target))
   const occurrence=eventOccurrence(m,target)
   if (occurrence && !hits.includes(occurrence)) hits.push(occurrence)
