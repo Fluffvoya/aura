@@ -3,7 +3,7 @@ import {goal,relation,mention,privateMessage,canLearn,canGreet} from './conversa
 
 import {lifeDetails,lifeProgress,petSpecies} from './life-events.ts'
 
-const day=86400000
+export const eventWindow=45*86400000
 const academic=/^(?:考研|高考|期末考试|考试|驾考|雅思|托福)$/
 const studyGoal=/^(?:考研|高考|期末考试|考试)$/
 const subjects=/^(?:高数|数学|英语|政治|专业课|复习|模考|真题)$/
@@ -117,7 +117,7 @@ export function continuation(m:Mind,text:string,now:number,context?:string) {
       /^(?:今天|昨天|最近|刚|也|很|最)?(?:喜欢|讨厌|养了|毕业了|搬家了|入职了|考上了|在准备|通过了)/.test(who.rest))
       hits.push({item,closed:false})
     const key=item.kind==='经历' && goal(item.value)
-    if (!key || now<item.at || (!context && now-item.at>45*day)) continue
+    if (!key || now<item.at || (!context && now-item.at>eventWindow)) continue
     if (key==='养宠物' && !samePet(item.value,value)) continue
     if (academic.test(key)) exams++
     const answering=m.prompt?.source===item.id && m.prompt.text && canGreet(m,now)
