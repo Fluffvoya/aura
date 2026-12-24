@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {IDBFactory} from 'fake-indexeddb'
 import {freshMind,reflect} from '../../core/components/mind.ts'
 import {forgetRequest} from '../../core/components/forget.ts'
-import {timeline,progressCorrection} from '../../core/components/continuity.ts'
+import {timeline,progressCorrection,localRecap} from '../../core/components/continuity.ts'
 import {connect} from '../../core/runtime/browser.ts'
 import type {Mind} from '../../packages/contracts/mind.ts'
 import {simulateAction} from './simulateAction.ts'
@@ -118,6 +118,26 @@ test('a confirmed correction is local and only the revised words reach future mo
   await a.converse({type:'say',text:'还记得求职吗？'},(await a.read()).mind.version)
   assert.match(bodies[2],/三家公司/)
   assert.doesNotMatch(bodies[2],/五家公司|刚才说错了/)
+})
+
+test('offline recaps are temporary, bounded, unambiguous and follow the surviving evidence',()=>{
+  const m=freshMind()
+  const job=say(m,'最近在找工作')
+  for (const [i,text] of ['简历写好了','今天投了五家公司','终于收到面试通知了','一面通过了','二面通过了','找到工作了'].entries())
+    say(m,text,i+1)
+  const before=structuredClone(m)
+  const body=localRecap(m,'本地回顾求职的进展')?.body
+  assert.ok(body)
+  assert.match(body,/5月4日.*最近在找工作”\n.*简历写好了”\n中间还有 1 条进展/)
+  assert.match(body,/找到工作了.*\n这件事已结束/)
+  assert.doesNotMatch(body,/五家公司/)
+  assert.deepEqual(m,before)
+  assert.equal(localRecap(m,'能不能回顾一下？'),undefined)
+  say(m,'我在找工作',7)
+  assert.ok(localRecap(m,'本地回顾找工作')?.error)
+  assert.ok(localRecap(m,'本地回顾最近在找工作')?.body)
+  simulateAction(m,{type:'forget',id:job.id},start+8*day)
+  assert.doesNotMatch(localRecap(m,'本地回顾找工作')!.body!,/简历|面试|找到工作了/)
 })
 
 test('legacy model scope keeps local progress out of provider history',async t=>{
