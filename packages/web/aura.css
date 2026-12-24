@@ -73,7 +73,7 @@ section,fieldset,.shelf button {border:1px solid var(--line)}
 .send {flex:none;display:grid;place-items:center;min-height:48px;width:48px;padding:0;border-radius:50%;background:var(--brand);color:white}
 .send:enabled:hover,.primary:enabled:hover {background:#873619}
 .send:disabled {background:var(--soft);color:var(--brand);opacity:1}
-.stream {flex:1;height:0;flex-basis:0;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;padding:10px}
+.stream {overflow-anchor:none;flex:1;height:0;flex-basis:0;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;padding:10px}
 @container chat (max-height:480px) {
   main>header {margin-bottom:6px;min-height:48px}
   .welcome {padding-bottom:0}
