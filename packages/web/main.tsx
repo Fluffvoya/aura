@@ -383,12 +383,10 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
       {!draft && <button aria-label={menuOpen?'关闭设置':'导航与档案设置'} aria-expanded={menuOpen}
         onClick={()=>menuOpen?go('chat'):configure(true)} disabled={busy}>{menuOpen?'×':'•••'}</button>}
     </header>
-    {menuOpen && data && <div className="space" hidden={!settings || !!draft}>
-      <details open={!data.model?.enabled}><summary>模型服务</summary>
+    {settings && data && !draft && <div className="space">
       <Suspense fallback={<p>正在打开模型设置…</p>}>
         <ModelSettings bridge={bridge} model={data.model} version={data.mind.version} refresh={refreshMind}/>
       </Suspense>
-      </details>
       <button disabled={busy || !data.mind.turns.length} onClick={()=>{
         if (window.confirm('永久清除当前档案的全部对话和相关本地记录？工具数据将保留。')) converse({type:'clear'})
       }}>清除对话记录</button>
