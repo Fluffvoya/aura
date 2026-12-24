@@ -1,7 +1,6 @@
 import type {Memory,Mind} from '../../packages/contracts/mind.ts'
-import {goal,preferenceTopic,negativePreference,relation} from './conversation.ts'
+import {goal,preferenceTopic,negativePreference,relation,topicKey} from './conversation.ts'
 import {eventOccurrence} from './continuity.ts'
-import {topicKey} from './mind.ts'
 
 
 // Only compare complete labels. A progress fragment, a recent mention or a

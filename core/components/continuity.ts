@@ -1,5 +1,5 @@
 import type {Mind,Memory} from '../../packages/contracts/mind.ts'
-import {goal,relation,mention,privateMessage,canLearn,canGreet} from './conversation.ts'
+import {goal,relation,mention,privateMessage,canLearn,canGreet,preferenceTopic,preferenceQuestion,topicKey,negativePreference} from './conversation.ts'
 
 import {lifeDetails,lifeProgress,petSpecies} from './life-events.ts'
 
@@ -94,9 +94,41 @@ export function detail(m:Mind,item:Memory,text:string) {
   }
   if (cues) return updates.findLast(t=>cues.some(c=>normalize(t.text).includes(c)))
 }
+function relatedTopic(rest:string) {
+  const value=rest.replace(/^(?:今天|昨天|刚|也)/,'').replace(/[。！! ]+$/,'')
+  const topic=preferenceTopic('我'+value)
+  return topic && topicKey(topic)
+}
+
 export function summary(m:Mind,item:Memory,text='') {
-  const latest=timeline(m,item).slice(-2)
-  const match=detail(m,item,text)
+  const person=item.kind==='关系' && relation(item.value)
+  const updates=timeline(m,item)
+  let latest=updates.slice(-2)
+  let match=detail(m,item,text)
+  if (person) {
+    // Derive current preferences only from this person’s surviving evidence.
+    // Old statements remain available if the correction is later removed.
+    const rest=mention(text,person)?.rest
+    const question=rest?preferenceQuestion('我'+rest):undefined
+    const seen=new Set<string>()
+    latest=[]
+    if (question) match=undefined
+    for (let i=updates.length-1;i>=0;i--) {
+      const turn=updates[i]
+      const detail=mention(turn.text,person)?.rest??''
+      const key=relatedTopic(detail)
+      if (key && seen.has(key)) {
+        if (match===turn) match=undefined
+        continue
+      }
+      if (key) {
+        seen.add(key)
+        if (question && !match && (question.specific?key===topicKey(question.specific):
+            key.startsWith(question.action) && negativePreference('我'+detail)===question.negative)) match=turn
+      }
+      if (latest.length<2) latest.unshift(turn)
+    }
+  }
   if (latest.length===2 && match && !latest.includes(match)) latest[0]=match
   if (!latest.length) return item.value
   const evidence=latest.map(t=>round.test(stripTime(t.text))?'（目标未确认）'+t.text:t.text)
@@ -178,8 +210,8 @@ export function continuation(m:Mind,text:string,now:number,context?:string) {
     if (context && item.id!==context || item.closed || privateMessage(item.value)) continue
     const person=item.kind==='关系' && relation(item.value)
     const who=person?mention(value,person):undefined
-    if (who?.subject &&
-      /^(?:今天|昨天|最近|刚|也|很|最)?(?:喜欢|讨厌|养了|毕业了|搬家了|入职了|考上了|在准备|通过了)/.test(who.rest))
+    if (who?.subject && (relatedTopic(who.rest) ||
+      /^(?:今天|昨天|最近|刚|也|很|最)?(?:养了|毕业了|搬家了|入职了|考上了|在准备|通过了)/.test(who.rest)))
       hits.push({item,closed:false})
     const key=item.kind==='经历' && goal(item.value)
     if (!key || now<item.at || (!context && now-item.at>eventWindow)) continue
