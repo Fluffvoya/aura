@@ -1,6 +1,8 @@
 import type {Mind,Memory} from '../../packages/contracts/mind.ts'
 import {goal,relation,mention,privateMessage,canLearn,canGreet} from './conversation.ts'
 
+import {lifeDetails,lifeProgress,petSpecies} from './life-events.ts'
+
 const day=86400000
 const academic=/^(?:考研|高考|期末考试|考试|驾考|雅思|托福)$/
 const studyGoal=/^(?:考研|高考|期末考试|考试)$/
@@ -39,6 +41,11 @@ export function detail(m:Mind,item:Memory,text:string) {
     })
     if (hit) return hit
   }
+  const stages=lifeDetails(text)
+  if (key && stages.length) {
+    const hit=updates.findLast(t=>lifeDetails(t.text).some(stage=>stages.includes(stage)))
+    if (hit) return hit
+  }
   if (cues) return updates.findLast(t=>cues.some(c=>normalize(t.text).includes(c)))
 }
 export function summary(m:Mind,item:Memory,text='') {
@@ -47,11 +54,13 @@ export function summary(m:Mind,item:Memory,text='') {
   if (latest.length===2 && match && !latest.includes(match)) latest[0]=match
   if (!latest.length) return item.value
   const evidence=latest.map(t=>round.test(stripTime(t.text))?'（目标未确认）'+t.text:t.text)
-  return [item.value,...evidence,...(item.closed?['此事已结束，不推断结果']:[])].join('\n后续：')
+  return [item.value,...evidence,...(item.closed?['此事已结束，不推断结果']:item.paused?['此事暂时搁置，不催促']:[])].join('\n后续：')
 }
 
 const finished=/^(?:考完了|结束了|完成了|通过了|取消了|没过|放弃了|面试完了|比完了|答辩完了|上岸了)$/
 function progress(m:Mind,item:Memory,value:string,key:string) {
+  const life=lifeProgress(value,key)
+  if (life) return life
   let s=stripTime(value)
   const explicit=s.startsWith(key)
   if (explicit) s=s.slice(key.length).replace(/^(?:终于|已经|刚刚|刚)/,'')
@@ -78,11 +87,27 @@ function progress(m:Mind,item:Memory,value:string,key:string) {
   }
   if (explicit && /^(?:进展|准备得|改期了|延期了|进入|晋级了|顺利|不顺利|开始了)/.test(s)) return 'update'
 }
+export function samePet(a:string,b:string) {
+  const first=petSpecies(a), second=petSpecies(b)
+  return !first || !second || first===second
+}
+
+export function restorePause(m:Mind,item:Memory) {
+  const key=item.kind==='经历' && goal(item.value)
+  if (!key) return
+  delete item.paused
+  for (const turn of timeline(m,item)) {
+    const state=lifeProgress(turn.text,key)
+    if (state==='pause') item.paused=true
+    if (state==='resume' || state==='done') delete item.paused
+  }
+}
+
 export function continuation(m:Mind,text:string,now:number,context?:string) {
   if (!canLearn(m,text)) return
   const value=text.replace(/[。！! ]+$/,'')
   if (relation(value)||goal(value)) return
-  const hits:{item:Memory;closed:boolean;inferred?:boolean}[]=[]
+  const hits:{item:Memory;closed:boolean;paused?:boolean;inferred?:boolean}[]=[]
   let exams=0
   for (const item of m.memories) {
     if (context && item.id!==context || item.closed || privateMessage(item.value)) continue
@@ -93,12 +118,14 @@ export function continuation(m:Mind,text:string,now:number,context?:string) {
       hits.push({item,closed:false})
     const key=item.kind==='经历' && goal(item.value)
     if (!key || now<item.at || (!context && now-item.at>45*day)) continue
+    if (key==='养宠物' && !samePet(item.value,value)) continue
     if (academic.test(key)) exams++
     const answering=m.prompt?.source===item.id && m.prompt.text && canGreet(m,now)
     const state=(answering || context) && /^(?:结束了|通过了|没过|过了|取消了)$/.test(value)
       ?'done':progress(m,item,value,key)
+    if (item.paused && state==='update') continue
     if (state && !(state==='inferred' && item.declined))
-      hits.push({item,closed:state==='done',inferred:state==='inferred'})
+      hits.push({item,closed:state==='done',paused:state==='pause',inferred:state==='inferred'})
   }
   if (hits.length!==1 || hits[0].inferred && exams!==1) return
   return hits[0]
