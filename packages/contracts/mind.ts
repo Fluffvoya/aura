@@ -26,6 +26,7 @@ export type MindAction =
   | { type:'pauseMemory'; paused:boolean }
   | { type:'revisit'; id:string; enabled:boolean }
   | { type:'keep'|'forget'|'delete'|'pin'; id:string }
+  | { type:'greetingWindow'; text:string }
   | { type:'correctProgress'; id:string; text:string }
   | { type:'correct'; id:string; value:string }
   | { type:'dismiss'; permanent:boolean }

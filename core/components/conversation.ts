@@ -31,9 +31,39 @@ export function invitationReply(text:string) {
       /(?:再|主动)(?:问|提|聊)/.test(text) && !/(?:提醒|提取|提交|提议|提供|提问)/.test(text) && declinedTopic(text)!==undefined) return 'never'
   if (/^(?:改天吧?|下次吧|先不聊了?|今天不想聊|现在不想聊|我?(?:现在|这会儿)?(?:正?在忙|有点忙|想静静|想安静一下)|先别打扰我|晚点再聊|等会儿再聊)(?:了|呢|吧)?[。！! ]*$/.test(text)) return 'later'
 }
+const windows={
+  上午:[9,12],下午:[12,18],晚上:[18,21],默认:[9,21],暂停:[0,0]
+} as const
+export function greetingRequest(text:string):keyof typeof windows|undefined {
+  const s=text.trim().replace(/[。！! ]+$/,'').replace(/^(?:请你?|麻烦你)?(?:以后|今后|现在)?(?:你)?/,'')
+  if (/^(?:都)?(?:不要|别)(?:再)?主动(?:找我聊天|跟我聊天|聊天|打招呼|问候我|找我)了?$/.test(s)) return '暂停'
+  if (/^(?:可以|恢复)(?:再)?主动(?:找我聊天|跟我聊天|聊天|打招呼|问候我|找我)了?$/.test(s)) return '默认'
+  const part=s.match(/^只在(上午|下午|晚上)主动(?:找我聊天|跟我聊天|聊天|打招呼|问候我|找我)$/)?.[1]
+  if (part==='上午'||part==='下午'||part==='晚上') return part
+}
+export function greetingReceipt(text:string) {
+  const key=greetingRequest(text)
+  if (!key) return
+  if (key==='暂停') return '已暂停主动问候。你随时可以发消息，日程提醒照常。'
+  const [from,to]=windows[key]
+  return '已将主动问候限制在当地时间 '+String(from).padStart(2,'0')+':00 到 '+to+':00 之间。已有的免打扰和话题限制仍然有效。'
+}
+export function greetingTime(m:Mind,now:number) {
+  const hour=new Date(now).getHours()
+  if (hour<9 || hour>=21 || now<m.quietUntil) return false
+  for (let i=m.turns.length-1;i>=0;i--) {
+    const t=m.turns[i]
+    if (t.reason!=='问候时间') continue
+    const key=greetingRequest(t.text)
+    if (!key) continue
+    const [from,to]=windows[key]
+    return hour>=from && hour<to
+  }
+  return true
+}
 export function canGreet(m:Mind,now:number) {
-  const p=m.prompt, hourOfDay=new Date(now).getHours()
-  return !!p && now>=p.at && now-p.at<86400000 && now>=m.quietUntil && hourOfDay>=9 && hourOfDay<21
+  const p=m.prompt
+  return !!p && now>=p.at && now-p.at<86400000 && greetingTime(m,now)
 }
 export function privateMessage(text:string) {
   return refusal.test(text)||sensitive.test(text)
