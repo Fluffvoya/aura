@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {IDBFactory} from 'fake-indexeddb'
 import {freshMind,reflect} from '../../core/components/mind.ts'
 import {forgetRequest} from '../../core/components/forget.ts'
-import {timeline} from '../../core/components/continuity.ts'
+import {timeline,progressCorrection} from '../../core/components/continuity.ts'
 import {connect} from '../../core/runtime/browser.ts'
 import type {Mind} from '../../packages/contracts/mind.ts'
 import {simulateAction} from './simulateAction.ts'
@@ -71,6 +71,53 @@ test('pausing silences a pending check-in and deleting a resumption restores the
   assert.ok(m.memories[0].closed)
   reflect(m,start+21*day)
   assert.ok(!m.prompt)
+})
+
+test('a local correction can undo a mistaken completion but cannot switch topics',()=>{
+  const m=freshMind()
+  const job=say(m,'最近在找工作')
+  say(m,'最近在准备搬家')
+  const last=say(m,'找到工作了')
+  assert.ok(m.memories.find(x=>x.id===job.id)?.closed)
+  const before=structuredClone(m)
+  for (const text of ['刚才说错了，打包好了','刚才说错了，今天投了三家公司，别记','刚才说错了，如果找到工作了']) {
+    assert.ok(progressCorrection(m,text,start)?.error)
+    assert.throws(()=>simulateAction(m,{type:'correctProgress',id:last.id,text},start),/stale/)
+  }
+  const text='刚才说错了，今天投了三家公司'
+  assert.ok(progressCorrection(m,text,start+21*60000)?.error)
+  assert.deepEqual(m,before)
+  simulateAction(m,{type:'correctProgress',id:last.id,text},start+60000)
+  const item=m.memories.find(x=>x.id===job.id)!
+  assert.ok(!item.closed)
+  assert.deepEqual(timeline(m,item).map(x=>x.text),['今天投了三家公司'])
+  simulateAction(m,{type:'forget',id:job.id},start+120000)
+  assert.doesNotMatch(JSON.stringify(m),/找到工作了|三家公司/)
+})
+
+test('a confirmed correction is local and only the revised words reach future model calls',async t=>{
+  globalThis.indexedDB=new IDBFactory()
+  const bodies:string[]=[]
+  t.mock.method(globalThis,'fetch',async(_url:string,options:RequestInit)=>{
+    bodies.push(String(options.body))
+    return Response.json({choices:[{message:{content:'收到'}}]})
+  })
+  const open=()=>connect('local',undefined,false,()=>start)
+  let a=await open()
+  t.after(()=>a.close())
+  await a.configureModel({base:'http://localhost/v1',model:'test',history:true,memory:true,contextual:true,enabled:true},0)
+  await a.converse({type:'say',text:'最近在找工作'},1)
+  await a.converse({type:'say',text:'今天投了五家公司'},2)
+  const text='刚才说错了，今天投了三家公司'
+  const {mind}=await a.read()
+  await assert.rejects(a.converse({type:'say',text},mind.version),/modelPrivate/)
+  await a.converse({type:'correctProgress',id:mind.turns.at(-1)!.id,text},mind.version)
+  assert.equal(bodies.length,2)
+  a.close()
+  a=await open()
+  await a.converse({type:'say',text:'还记得求职吗？'},(await a.read()).mind.version)
+  assert.match(bodies[2],/三家公司/)
+  assert.doesNotMatch(bodies[2],/五家公司|刚才说错了/)
 })
 
 test('legacy model scope keeps local progress out of provider history',async t=>{
