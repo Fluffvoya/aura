@@ -1,6 +1,6 @@
 import type { Mind, MindAction, Tone, Memory, Turn } from '../../packages/contracts/mind.ts'
 
-import { mention, canGreet, allowedTopic, declinedTopic, invitationReply, asksName, asksPreference, personalFact, preferenceTopic, privateMessage, upcoming, goal, relation } from './conversation.ts'
+import { mention, canGreet, greetingTime, greetingReceipt, allowedTopic, declinedTopic, invitationReply, asksName, asksPreference, personalFact, preferenceTopic, privateMessage, upcoming, goal, relation } from './conversation.ts'
 
 import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
@@ -311,6 +311,15 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
 
 export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) {
   switch (a.type) {
+    case 'greetingWindow': {
+      const text=required(a.text)
+      const reply=greetingReceipt(text)
+      if (!reply) throw Error('invalid')
+      m.turns.push({id:crypto.randomUUID(),text,at:now,tone:'平静',explicit:false,style:m.style,
+        local:true,reason:'问候时间',reply})
+      delete m.prompt
+      break
+    }
     case 'correctProgress': {
       const change=progressCorrection(m,a.text,now)
       if (!change || !change.last || change.last.id!==a.id) throw Error('stale')
@@ -428,9 +437,7 @@ export function reflect(m:Mind,now:number) {
     delete m.prompt
     m.version++
   }
-  const local=new Date(now).getHours()
-  if (local<9 || local>=21 || now<m.quietUntil || now-m.lastPrompt<24*hour ||
-    now-(m.turns.at(-1)?.at??0)<4*hour || m.prompt) return
+  if (now-m.lastPrompt<24*hour || now-(m.turns.at(-1)?.at??0)<4*hour || m.prompt || !greetingTime(m,now)) return
   const item=m.memories.filter(x=>!x.declined && !x.closed && !x.paused && x.kind!=='称呼' && x.kind!=='关系' && !privateMessage(x.value) &&
     (x.greetedThrough===undefined || x.at>x.greetedThrough) &&
     (!goal(x.value) || now-x.at<14*24*hour) &&

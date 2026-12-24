@@ -4,6 +4,7 @@ import {IDBFactory} from 'fake-indexeddb'
 import {simulateAction as applyMind} from './simulateAction.ts'
 import {freshMind,migrateInitiative,prepareTurn,reflect} from '../../core/components/mind.ts'
 import {modelPrompt} from '../../core/runtime/model.ts'
+import {canGreet,greetingRequest} from '../../core/components/conversation.ts'
 import {connect} from '../../core/runtime/browser.ts'
 import type {Mind} from '../../packages/contracts/mind.ts'
 
@@ -230,6 +231,48 @@ test('a delivered check-in needs fresh evidence after the cooldown, even across 
   const m=(await a.read()).mind
   await a.converse({type:'delete',id:m.turns.at(-1)!.id},m.version)
   assert.equal(await check(18),undefined)
+})
+
+test('local greeting windows govern both scheduling and display, with no provider configured',async t=>{
+  globalThis.indexedDB=new IDBFactory()
+  const a=await connect('local',undefined,false,()=>start)
+  t.after(()=>a.close())
+  t.mock.method(globalThis,'fetch',async()=>{throw Error('unexpected network')})
+  await a.converse({type:'greetingWindow',text:'以后只在晚上主动找我聊天'},0)
+  const m=(await a.read()).mind
+  assert.match(m.turns[0].reply,/18:00 到 21:00/)
+  say(m,'我喜欢摄影')
+  reflect(m,start+day)
+  assert.ok(!m.prompt)
+  const evening=start+day+8*3600000
+  reflect(m,evening)
+  assert.ok(canGreet(m,evening))
+  assert.ok(!canGreet(m,evening+3*3600000))
+  applyMind(m,{type:'greetingWindow',text:'以后别主动找我聊天了'},evening)
+  assert.ok(!m.prompt)
+  reflect(m,evening+9*day)
+  assert.ok(!m.prompt)
+  const resumed=structuredClone(m)
+  applyMind(resumed,{type:'greetingWindow',text:'以后可以主动找我聊天了'},evening+9*day)
+  reflect(resumed,start+12*day)
+  assert.ok(resumed.prompt)
+  assert.doesNotMatch(JSON.stringify(preview(resumed,'今天晴天',start+12*day).messages),/主动找我聊天|日程提醒照常/)
+})
+
+test('a greeting schedule needs a direct request and preserves topic boundaries',()=>{
+  for (const s of ['你可以主动找我聊天吗？','我朋友说以后只在晚上主动找我聊天','以后别主动聊摄影了','今天别主动找我聊天了'])
+    assert.equal(greetingRequest(s),undefined)
+  const m=freshMind()
+  say(m,'我喜欢摄影')
+  say(m,'以后别主动聊摄影了')
+  applyMind(m,{type:'greetingWindow',text:'只在上午主动打招呼'},start)
+  reflect(m,start+2*day)
+  assert.ok(!m.prompt)
+  assert.ok(m.memories[0].declined)
+  applyMind(m,{type:'delete',id:m.turns.at(-1)!.id},start+2*day)
+  say(m,'我喜欢音乐',start+2*day)
+  reflect(m,start+3*day+8*3600000)
+  assert.ok(m.prompt)
 })
 
 test('default initiative skips names and follows up on an upcoming event',()=>{
