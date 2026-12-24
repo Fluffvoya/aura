@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { feeling, temperament } from '../../core/components/mind.ts'
+import type { ModelView } from '../contracts/model.ts'
 import type { Mind, MindAction, Tone, Volume } from '../contracts/mind.ts'
 import { Icon, Presence } from './presence.tsx'
 import { local } from './util.ts'
@@ -10,7 +11,7 @@ const stamp=(t:number)=>local(t).replace('T',' ')
 const tones:Tone[]=['平静','喜悦','好奇','紧张','低落','疲惫']
 const styles={倾听:'多留一点空间，少追问',探索:'适合一起梳理想法，适时追问',简短:'用短句回应，省去追问'}
 
-export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:Page)=>void;busy:boolean}) {
+export function Companion({m,page,act,go,busy,model,partial,stop}:{model?:ModelView;partial?:string;stop:()=>void;m:Mind;page:Page;act:Act;go:(p:Page)=>void;busy:boolean}) {
   const recording=useRef<AbortController|null>(null)
   const [level,meter]=useState<number>()
   const [volume,attach]=useState<Volume>()
@@ -57,6 +58,7 @@ export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:P
       }
     }
   }
+  const [offline,localOnly]=useState(false)
   const [input,type]=useState('')
   const [tone,setTone]=useState<Tone>()
   const [query,search]=useState('')
@@ -67,10 +69,11 @@ export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:P
   const now=Date.now(), state=feeling(m,now)
   const last=m.turns.at(-1)
   const source=m.memories.find(x=>x.id===context)
+  const remote=model?.enabled && !offline && (!source||model.memory)
   const prompt=m.memories.find(x=>x.id===m.prompt?.source)
   useEffect(()=>{
     if (log.current) log.current.scrollTop=log.current.scrollHeight
-  },[last?.id,page])
+  },[last?.id,page,partial])
   function talk(id:string) {
     focus(id)
     go('chat')
@@ -144,7 +147,7 @@ export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:P
       <p>没有直接匹配时，在最近保存的 128 条记忆里尝试匹配近义词，例如散步和遛弯。只提示唯一候选。关闭后仍可按原词回忆。</p>
     </section>
     <section><h2>本地与隐私</h2>
-      <p>采用离线规则，不联网生成回答。对话、记忆和相处偏好只保存在此浏览器的当前加密档案，不随工具备份导出。清除站点数据会永久丢失这些内容。</p>
+      <p>默认离线。可在右上角档案设置启用大模型并管理发送范围。对话与密钥随本档案加密，不随工具备份导出。清除站点数据会永久丢失这些内容。</p>
       <button disabled={busy} onClick={()=>{
         if (confirm('永久清除本档案的全部对话、记忆和心境，重置相处偏好？工具数据将保留。')) act({type:'clear'},()=>{type('');focus('');search('');setTone(undefined)})
       }}>清除对话与记忆</button>
@@ -152,7 +155,7 @@ export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:P
   </div>
 
   return <div className="conversation">
-    {!last?<div className="welcome"><Presence mood={state.name}/>
+    {!last && partial===undefined?<div className="welcome"><Presence mood={state.name}/>
       <h1>你好，我是 Aura。</h1>
       <p>今天，有什么想和我说的？</p>
       <div className="ideas">{['我今天有点累','记住我喜欢…','你现在心情怎么样？'].map(s=>
@@ -170,9 +173,11 @@ export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:P
               <button disabled={busy} onClick={()=>saved?go('memory'):act({type:'keep',id:t.id})}>{saved?'已记住':'记住'}</button>
               <button disabled={busy} onClick={()=>forget(t.id)}>删除</button>
             </div>
-            <div className="answer"><Icon name="star"/><div>{saved && t.reason==='等待明确确认'?'已经记下了。可以随时去「记忆」查看或修正。':t.reply}
+            <div className="answer"><Icon name="star"/><div>
+              {t.engine && <small className="engine">{t.engine==='model'?'模型回复':'模型不可用 · 已切回本地'}</small>}
+              <div className="reply">{saved && t.reason==='等待明确确认'?'已经记下了。可以随时去「记忆」查看或修正。':t.reply}</div>
               <details><summary>{ref?'为什么想起？':'回应依据'}</summary>
-                <p>{t.style} · {saved && t.reason==='等待明确确认'?'你已确认':t.reason} · {t.explicit?'手动标注':'本地规则'}</p>
+                <p>{t.style} · {saved && t.reason==='等待明确确认'?'你已确认':t.reason} · {t.explicit?'手动标注':'感受由本地估计'}</p>
                 {t.reason!=='已失效' && <div className="actions"><small>以后希望我</small>
                   {(['多问','少问'] as const).map(value=><button key={value} type="button" disabled={busy} aria-pressed={t.feedback===value}
                     onClick={()=>act({type:'feedback',id:t.id,value:t.feedback===value?null:value})}>{t.feedback===value?'撤回':''}{value}</button>)}
@@ -182,9 +187,13 @@ export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:P
             </div></div>
           </article>
         })}
+        {partial!==undefined && <article>
+          <div className="mine">{input}</div>
+          <div className="answer"><Icon name="star"/><div className="reply">{partial||'正在等待模型回复…'}</div></div>
+        </article>}
       </div>
     </>}
-    {prompt && !source && new Date().getHours()>=9 && new Date().getHours()<21 && <section className="invitation">
+    {prompt && !busy && !source && new Date().getHours()>=9 && new Date().getHours()<21 && <section className="invitation">
       你提过「{prompt.value}」，最近怎么样了？
       <div className="actions"><button onClick={()=>talk(prompt.id)}>接着聊</button>
         <button disabled={busy} onClick={()=>act({type:'dismiss',permanent:false})}>改天吧</button>
@@ -193,9 +202,14 @@ export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:P
     <form className="composer" onSubmit={e=>{
       e.preventDefault()
       if (!input.trim()||busy||level!==undefined) return
-      act({type:'say',text:input,tone,volume,context:source?.id},()=>{discard();type('');setTone(undefined);focus('')})
+      act({type:'say',text:input,tone,volume,local:offline||!!(source&&model?.enabled&&!model.memory),context:source?.id},()=>{discard();localOnly(false);type('');setTone(undefined);focus('')})
     }}>
-      {source && <button type="button" className="quote" onClick={()=>focus('')}>引用 · {source.value} ×</button>}
+      {model?.enabled && <div className="model-line">
+        <small>{remote?model.model+' · '+new URL(model.base).host+(model.history?' · 近期对话':'')+(source?' · 选中记忆':''):source&&!model.memory?'记忆未授权 · 本地回应':'本地回应'}</small>
+        {partial!==undefined?<button type="button" onClick={stop}>停止生成</button>:
+          <label><input type="checkbox" checked={offline} disabled={busy} onChange={e=>localOnly(e.target.checked)}/> 仅本地</label>}
+      </div>}
+      {source && <button type="button" disabled={busy} className="quote" onClick={()=>focus('')}>引用 · {source.value} ×</button>}
       <textarea ref={area} rows={2} maxLength={2000} aria-label="和 Aura 说话" placeholder="和 Aura 说点什么…" value={input} readOnly={busy}
         onChange={e=>type(e.target.value)} onKeyDown={e=>{
           if (e.key==='Enter' && !e.nativeEvent.isComposing && !e.shiftKey && !matchMedia('(pointer:coarse)').matches) {
@@ -206,11 +220,11 @@ export function Companion({m,page,act,go,busy}:{m:Mind;page:Page;act:Act;go:(p:P
       {error && <small role="alert">{error}</small>}
       {level!==undefined && <label>正在请求或测量音量 <meter min={0} max={.2} value={level}/></label>}
       {volume && <small role="status">一分钟内发送将附带音量「{volume}」 · 轻声时减少追问 · 不保存录音</small>}
-      <div className="compose-actions"><select aria-label="标注我的感受" value={tone??''} onChange={e=>setTone(e.target.value as Tone||undefined)}>
+      <div className="compose-actions"><select disabled={busy} aria-label="标注我的感受" value={tone??''} onChange={e=>setTone(e.target.value as Tone||undefined)}>
         <option value="">我的感受 · 自动</option>{tones.map(t=><option key={t}>{t}</option>)}</select>
         <button type="button" disabled={busy} onClick={level!==undefined||volume?discard:listen}>{level!==undefined?'取消':volume?'移除音量':'测音量'}</button>
         <button type="submit" className="send" aria-label="发送" disabled={!input.trim()||busy||level!==undefined}><Icon name="send"/></button></div>
     </form>
-    <small className="privacy">本地加密 · 离线规则回应 · 点「记住」才加入长期记忆</small>
+    <small className="privacy">本地加密 · {model?.enabled?'右上角可管理模型':'离线规则回应'} · 点「记住」才加入长期记忆</small>
   </div>
 }

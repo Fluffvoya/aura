@@ -7,10 +7,12 @@ import { applyAssistant, deadline, emptyAssistant, recordCheck, watchURL } from 
 import { generateBrief } from '../components/brief.ts'
 import { restoreAssistant, textHash } from './assistantBackup.ts'
 import { applyMind, freshMind, reflect } from '../components/mind.ts'
+import type { ModelConfig } from './model.ts'
 import { unlock } from './vault.ts'
 import { reconcileNotifications, schedule } from './notifications.ts'
 
 type Store = Omit<Snapshot, 'history' | 'undo'> & {
+  provider?: ModelConfig
   previous?: Library
   dismissed?: Record<string,number>
   snoozed?: Record<string,number>
@@ -26,6 +28,20 @@ export async function connect(profile: Profile, password: string, setup = false,
   }), setup)
   const checking = new Map<string,AbortController>()
   let closed = false
+  const requests=new Set<AbortController>()
+  async function withRequest<T>(external:AbortSignal|undefined,fn:(signal:AbortSignal)=>Promise<T>) {
+    const controller=new AbortController()
+    const stop=()=>controller.abort()
+    if (closed || external?.aborted) throw Error('cancelled')
+    requests.add(controller)
+    external?.addEventListener('abort',stop,{once:true})
+    try {
+      return await fn(controller.signal)
+    } finally {
+      requests.delete(controller)
+      external?.removeEventListener('abort',stop)
+    }
+  }
   let saving: Promise<void> | undefined
   async function run<T>(mode: 'readonly' | 'readwrite', work: (state: Store) => T) {
     if (closed) throw Error('denied')
@@ -59,11 +75,70 @@ export async function connect(profile: Profile, password: string, setup = false,
       })
       if (paused) for (const controller of checking.values()) controller.abort()
     },
-    async converse(input,version) {
-      const action=structuredClone(input)
+    async configureModel(input,version) {
+      const config=structuredClone(input)
+      const {validateModel}=await import('./model.ts')
       await run('readwrite',s=>{
         if (s.mind.version!==version) throw Error('stale')
-        applyMind(s.mind,action,now())
+        if (config) s.provider=validateModel(config,s.provider)
+        else delete s.provider
+        s.mind.version++
+      })
+      for (const request of requests) request.abort()
+    },
+    async testModel(input,version,external) {
+      const draft=structuredClone(input)
+      await withRequest(external,async signal=>{
+        const {complete,validateModel}=await import('./model.ts')
+        const config=await run('readonly',s=>{
+          if (s.mind.version!==version) throw Error('stale')
+          return validateModel(draft,s.provider)
+        })
+        await complete(config,[{role:'user',content:'只回复 OK'}],signal)
+        signal.throwIfAborted()
+      })
+    },
+    async converse(input,version,generation) {
+      const action=structuredClone(input)
+      const at=now()
+      if (action.type==='say' && typeof action.text==='string' && /^(请|帮我)?(记住|忘记|忘掉|删除)/.test(action.text.trim())) action.local=true
+      if (action.type==='say' && !action.local) {
+        const snapshot=await run('readonly',s=>{
+          if (s.mind.version!==version) throw Error('stale')
+          if (s.provider?.enabled && (!action.context || s.provider.memory)) return {m:s.mind,config:s.provider}
+        })
+        if (snapshot) {
+          const {m,config}=snapshot
+          applyMind(m,action,at)
+          const turn=m.turns.pop()!
+          const {complete,modelPrompt,modelFailure}=await import('./model.ts')
+          const prompt=modelPrompt(m,turn,action.context,config,at)
+          await withRequest(generation?.signal,async signal=>{
+            try {
+              turn.reply=await complete(config,prompt.messages,signal,generation?.progress)
+              turn.engine='model'
+              turn.reason=config.model+' · '+turn.tone+' · 近期对话 '+prompt.history.length+' 轮'+(prompt.source?' · 已选记忆':'')
+              turn.source=prompt.source
+              turn.history=prompt.history
+            } catch (error) {
+              turn.engine='fallback'
+              turn.local=true
+              turn.reason=modelFailure(error)+' 已用本地规则。'+turn.reason
+            }
+            await run('readwrite',s=>{
+              if (signal.aborted) throw Error('cancelled')
+              if (s.mind.version!==version) throw Error('stale')
+              s.mind.turns.push(turn)
+              delete s.mind.prompt
+              s.mind.version++
+            })
+          })
+          return
+        }
+      }
+      await run('readwrite',s=>{
+        if (s.mind.version!==version) throw Error('stale')
+        applyMind(s.mind,action,at)
       })
     },
     async assist(input,version) {
@@ -115,6 +190,7 @@ export async function connect(profile: Profile, password: string, setup = false,
       } finally { checking.delete(id) }
     },
     close() {
+      for (const request of requests) request.abort()
       for (const controller of checking.values()) controller.abort()
       closed = true
       pending = undefined
@@ -237,8 +313,8 @@ export async function connect(profile: Profile, password: string, setup = false,
       })
       if (restored?.assistant) for (const controller of checking.values()) controller.abort()
     },
-    read: () => run('readonly', ({ toolsPaused, mind, assistant, seq, events, deliveries, allowed, platform, receipts, recovery,calendars,trash,filters,previous }) =>
-      ({ toolsPaused, mind, assistant, seq, events, deliveries, allowed,calendars,trash,filters,undo:!!previous, platform: platform ?? 'Android', recovery,
+    read: () => run('readonly', ({ toolsPaused, mind, provider, assistant, seq, events, deliveries, allowed, platform, receipts, recovery,calendars,trash,filters,previous }) =>
+      ({ toolsPaused, mind, model:provider && {base:provider.base,model:provider.model,enabled:provider.enabled,history:provider.history,memory:provider.memory,hasKey:!!provider.key}, assistant, seq, events, deliveries, allowed,calendars,trash,filters,undo:!!previous, platform: platform ?? 'Android', recovery,
         history: Object.values(receipts).sort((a,b) => b.seq - a.seq) })),
     saveDraft(input: Recovery) {
       if (closed) return Promise.reject(Error('denied'))

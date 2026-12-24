@@ -70,7 +70,15 @@ meter::-webkit-meter-optimum-value {background:linear-gradient(90deg,#9082ef,#85
 .composer:focus-within {border-color:#b4abfc99}
 .composer textarea {width:100%;padding:0 5px;resize:none;background:none;font:inherit;outline:none;border:0;color:var(--ink)}
 .composer textarea::placeholder {color:#a3a8c0}
-.compose-actions {justify-content:space-between}
+.compose-actions,.model-line {justify-content:space-between}
+.model-line {display:flex;align-items:center;gap:8px;margin:0 4px 8px}
+.model-line label,.model-line button {flex:none;margin:0;font-size:.85rem;color:var(--brand)}
+.engine {display:block;color:var(--brand)}
+.reply {white-space:pre-wrap;overflow-wrap:anywhere}
+.answer>div,.provider fieldset {min-width:0}
+.provider fieldset {padding:0;border:none}
+.provider button[aria-pressed=true] {background:#bda8ff24}
+.provider .actions {margin:8px 0}
 .compose-actions select {min-height:38px;background:none;color:var(--muted);font-size:.84rem;width:auto;margin:0;padding:4px}
 .compose-actions option {background:var(--paper)}
 .send {display:grid;place-items:center;min-height:41px;width:41px;padding:0;border-radius:50%;background:linear-gradient(145deg,#d6e8ff,#aca2ff);color:#232045}
