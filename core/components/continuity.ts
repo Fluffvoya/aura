@@ -28,6 +28,23 @@ export function timeline(m:Mind,item:Memory) {
   const ids=new Set(item.updates)
   return ids.size?m.turns.filter(t=>ids.has(t.id)):[]
 }
+// Use the surviving introduction order, not the last update or the device
+// clock. An explicit ordinal with no matching episode must not fall through.
+export function eventOccurrence(m:Mind,target:string) {
+  const match=target.match(/^(最早一次|最近一次|(?:倒数)?第[一二三四五六七八九十百两\d]+次)的?(.+)$/)
+  if (!match) return
+  const key=match[2]==='求职'?'找工作':match[2]
+  const items=new Map(m.memories.filter(item=>item.kind==='经历' && !privateMessage(item.value) &&
+    goal(item.value)===key).map(item=>[item.id,item]))
+  const ordered=m.turns.flatMap(t=>items.get(t.id)??[])
+  if (match[1]==='最近一次') return ordered.at(-1)??null
+  if (match[1]==='最早一次') return ordered[0]??null
+  const digits=match[1].split('第')[1].slice(0,-1)
+  const n=digits.length===1 && !/\d/.test(digits)?'一二三四五六七八九十'.indexOf(digits)+1:Number(digits)
+  if (!Number.isSafeInteger(n) || n<1 || n>ordered.length) return null
+  return ordered.at(match[1].startsWith('倒数')?-n:n-1)??null
+}
+
 // Render from surviving evidence only. The date is the local day on which
 // the user reported the update, not an inferred date of the underlying event.
 export function localRecap(m:Mind,text:string) {
@@ -35,9 +52,10 @@ export function localRecap(m:Mind,text:string) {
   if (!match) return
   const target=match[1].replace(/[。！!？? ]+$/,'').replace(/的进展$/,'').trim()
   const key=target==='求职'?'找工作':target
-  const hits=m.memories.filter(item=>item.kind==='经历' && !privateMessage(item.value) &&
-    !!goal(item.value) && (goal(item.value)===key || item.value===target))
-  if (hits.length!==1) return {error:hits.length?'有多段同名经历，请用当时的原话区分。':'请指定一件记录过的事，例如“本地回顾找工作”。'}
+  const occurrence=eventOccurrence(m,target)
+  const hits=occurrence===undefined?m.memories.filter(item=>item.kind==='经历' && !privateMessage(item.value) &&
+    !!goal(item.value) && (goal(item.value)===key || item.value===target)):occurrence?[occurrence]:[]
+  if (hits.length!==1) return {error:hits.length?'有多段同名经历，请用原话区分，或在目标前加“最早一次”或“最近一次”。':'请指定一件记录过的事，例如“本地回顾找工作”。'}
   const item=hits[0]
   const start=m.turns.find(t=>t.id===item.id)
   if (!start) return {error:'这段经历已不可用。'}
