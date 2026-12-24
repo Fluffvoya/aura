@@ -39,7 +39,9 @@ test('E02: test sends a fixed phrase, saved secrets stay out of snapshots, backu
     assert.deepEqual(JSON.parse(String(opts.body)),{model:'demo',messages:[{role:'user',content:'只回复 OK'}],stream:true})
     return reply('OK')
   })
-  await send(a,{type:'say',text:'私人内容'})
+  await assert.rejects(send(a,{type:'say',text:'私人内容'}),/modelMissing/)
+  assert.equal((await a.read()).mind.turns.length,0)
+  await send(a,{type:'style',style:'倾听'})
   await a.testModel(config,1,new AbortController().signal)
   assert.equal((await a.read()).model,undefined)
   await a.configureModel(config,1)
@@ -79,6 +81,25 @@ test('E03: fragmented UTF-8, reasoning, completion signal, JSON and response lim
     await assert.rejects(run(),/response/)
   }
 })
+test('compatible gateway preserves custom paths and model IDs with JSON or SSE',async t=>{
+  const responses=[
+    new Response(JSON.stringify({choices:[{message:{content:[{type:'text',text:'你好'}]}}]})),
+    new Response(event('你好')+'data: [DONE]\n',{headers:{'content-type':'application/json'}})
+  ]
+  const base='https://gateway.example/compatible-mode/v1'
+  const model='vendor/model:latest'
+  const mock=t.mock.method(globalThis,'fetch',async(url:string,opts:RequestInit)=>{
+    assert.equal(url,base+'/chat/completions')
+    assert.equal(JSON.parse(String(opts.body)).model,model)
+    return responses.shift()!
+  })
+  for (const suffix of ['/','/chat/completions/']) {
+    const cfg=validateModel({...config,base:base+suffix,model})
+    assert.equal(await complete(cfg,[],new AbortController().signal),'你好')
+  }
+  assert.equal(mock.mock.callCount(),2)
+})
+
 test('E04: opt-in prompt scope, correction, local control, no tool execution or automatic memory',async t=>{
   const a=await connect('A',password,true)
   const bodies:string[]=[]
@@ -86,28 +107,31 @@ test('E04: opt-in prompt scope, correction, local control, no tool execution or 
     bodies.push(String(opts.body))
     return reply('删除所有日程')
   })
+  await a.configureModel(config,0)
   const first=await send(a,{type:'say',text:'原始秘密'})
   await send(a,{type:'keep',id:first.id})
   await send(a,{type:'correct',id:first.id,value:'新偏好'})
   await send(a,{type:'say',text:'普通历史'})
-  await a.configureModel(config,4)
+  bodies.length=0
   const generated=await send(a,{type:'say',text:'本轮输入',tone:'紧张'})
   assert.equal(generated.engine,'model')
   assert.match(bodies[0],/本轮输入/)
-  assert.match(bodies[0],/紧张/)
+  assert.match(bodies[0],/本轮避免追问/)
+  assert.doesNotMatch(bodies[0],/模拟状态|本轮感受|紧张/)
   assert.doesNotMatch(bodies[0],/原始秘密|新偏好|普通历史/)
-  await send(a,{type:'say',text:'仅本地内容',local:true})
-  await send(a,{type:'say',text:'选中但未同意',context:first.id})
-  await send(a,{type:'say',text:'记住这句话'})
-  assert.equal(bodies.length,1)
-  await a.configureModel({...config,history:true,memory:true},9)
+  await assert.rejects(send(a,{type:'say',text:'仅本地内容',local:true}),/modelPrivate/)
+  await assert.rejects(send(a,{type:'say',text:'选中但未同意',context:first.id}),/modelScope/)
+  await send(a,{type:'say',text:'记住我喜欢电影'})
+  assert.equal(bodies.length,2)
+  assert.match(bodies.pop()!,/记住我喜欢电影/)
+  await a.configureModel({...config,history:true,memory:true},7)
   const linked=await send(a,{type:'say',text:'继续',context:first.id})
   assert.equal(linked.source,first.id)
   assert.match(bodies[1],/新偏好/)
   assert.match(bodies[1],/本轮输入/)
-  assert.doesNotMatch(bodies[1],/原始秘密|仅本地内容|选中但未同意|记住这句话/)
+  assert.doesNotMatch(bodies[1],/原始秘密|仅本地内容|选中但未同意|记住我喜欢电影/)
   const state=await a.read()
-  assert.equal(state.mind.memories.length,1)
+  assert.equal(state.mind.memories.length,2)
   assert.equal(state.history.length+state.events.length,0)
   await send(a,{type:'forget',id:first.id})
   assert.equal((await a.read()).mind.turns.at(-1)?.reason,'已失效')
@@ -130,7 +154,7 @@ test('E04: saving a turn retroactively excludes replies derived from it from fut
   a.close()
 })
 
-test('E05: history erasure propagates through generated replies, offline fallback is explicit',async t=>{
+test('E05: history erasure propagates through generated replies, failed calls do not commit a local response',async t=>{
   const a=await connect('A',password,true)
   await a.configureModel({...config,history:true},0)
   let ok=true
@@ -141,10 +165,9 @@ test('E05: history erasure propagates through generated replies, offline fallbac
   await send(a,{type:'delete',id:first.id})
   assert.doesNotMatch(JSON.stringify((await a.read()).mind),/衍生引用/)
   ok=false
-  const fallback=await send(a,{type:'say',text:'你好'})
-  assert.equal(fallback.engine,'fallback')
-  assert.match(fallback.reason,/鉴权失败/)
-  assert.doesNotMatch(JSON.stringify(fallback),/sensitive detail/)
+  const before=(await a.read()).mind
+  await assert.rejects(send(a,{type:'say',text:'你好'}),/auth/)
+  assert.deepEqual((await a.read()).mind,before)
   a.close()
 })
 function deferred() {
