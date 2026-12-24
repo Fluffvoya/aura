@@ -4,7 +4,7 @@ import {preview} from 'vite'
 import {chromium} from 'playwright-core'
 
 // Serve the production build on an isolated origin, with no external model.
-async function openChat(t) {
+async function openChat(t,respond) {
   const calls=[]
   const server=await preview({
     root:'packages/web',logLevel:'error',preview:{host:'127.0.0.1',port:0},
@@ -13,6 +13,7 @@ async function openChat(t) {
         let body=''
         for await (const part of req) body+=part
         calls.push(JSON.parse(body))
+        if (respond) return respond(res,calls.length)
         res.setHeader('Content-Type','application/json')
         res.end(JSON.stringify({choices:[{message:{content:'收到 '+calls.length}}]}))
       })
@@ -104,4 +105,59 @@ test('a short phone viewport keeps the input and send target on screen',async t=
     visualViewport.dispatchEvent(new Event('resize'))
   })
   assert.ok((await input.boundingBox()).y>500)
+})
+
+test('scrolling up pauses live following until the reader returns to the latest reply',async t=>{
+  let response
+  function chunk(content) {
+    response.write('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n')
+  }
+  const {page,configure,send}=await openChat(t,res=>{
+    response=res
+    res.setHeader('Content-Type','text/event-stream')
+    chunk('第一段\n'.repeat(60))
+  })
+  await configure()
+  const log=page.getByRole('log')
+  await send('讲一个长故事')
+  await log.getByText(/第一段/).waitFor()
+  const position=()=>log.evaluate(el=>el.scrollTop)
+  await page.waitForFunction(()=>{
+    const el=document.querySelector('[role=log]')
+    return el.scrollTop>0 && el.scrollHeight-el.clientHeight-el.scrollTop<3
+  })
+  await log.evaluate(el=>{el.scrollTop=100})
+  const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  await settle()
+  chunk('第二段\n'.repeat(40))
+  await log.getByText(/第二段/).waitFor()
+  await settle()
+  assert.equal(await position(),100)
+  response.end('data: [DONE]\n\n')
+  await page.getByRole('button',{name:'发送'}).waitFor()
+  await settle()
+  assert.equal(await position(),100)
+  await log.evaluate(el=>{el.scrollTop=el.scrollHeight})
+  await settle()
+  await page.setViewportSize({width:360,height:410})
+  await settle()
+  assert.ok(await log.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight<3))
+})
+
+test('loading earlier turns keeps the first visible message in place',async t=>{
+  const {page,send}=await openChat(t)
+  const log=page.getByRole('log')
+  for (let i=0;i<21;i++) {
+    await send(i===1?'只在上午主动打招呼':'只在晚上主动打招呼')
+    await page.waitForFunction(n=>document.querySelectorAll('[role=log] article').length===n,Math.min(20,i+1))
+  }
+  const earlier=log.getByRole('button',{name:'显示更早的对话'})
+  await earlier.waitFor()
+  await log.evaluate(el=>{el.scrollTop=0})
+  const first=log.getByText('只在上午主动打招呼',{exact:true})
+  const before=(await first.boundingBox()).y
+  await earlier.click()
+  await earlier.waitFor({state:'detached'})
+  assert.ok(Math.abs((await first.boundingBox()).y-before)<2)
+  assert.equal(await log.locator('article').count(),21)
 })
