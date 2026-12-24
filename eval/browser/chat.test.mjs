@@ -68,3 +68,40 @@ test('offline recap stays in the scrollable conversation and clears when composi
   await input.waitFor()
   assert.equal(await page.getByRole('log').locator('article').count(),3)
 })
+
+test('a short phone viewport keeps the input and send target on screen',async t=>{
+  const {page,input,send}=await openChat(t)
+  const check=async (width,height)=>{
+    await page.setViewportSize({width,height})
+    await input.focus()
+    await input.fill('临时草稿\n'.repeat(10))
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+    const button=await page.getByRole('button',{name:'发送'}).boundingBox()
+    const field=await input.boundingBox()
+    assert.ok(button.height>=48 && button.width>=48)
+    assert.ok(button.y>=0 && button.y+button.height<=height,JSON.stringify({width,height,button}))
+    assert.ok(field.y>=0 && field.y+field.height<=height)
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width)
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollHeight),height)
+  }
+  await check(320,320)
+  await check(740,300)
+  await send('今天别打扰我')
+  await page.getByText(/暂停主动问候至当地时间/).waitFor()
+  await check(360,340)
+  await check(740,300)
+  await check(390,844)
+  // Simulate a keyboard shrinking only visualViewport, as on mobile
+  // browsers that leave the layout viewport unchanged.
+  await page.evaluate(()=>{
+    Object.defineProperty(visualViewport,'height',{configurable:true,value:310})
+    visualViewport.dispatchEvent(new Event('resize'))
+  })
+  const visible=await page.getByRole('button',{name:'发送'}).boundingBox()
+  assert.ok(visible.y+visible.height<=310)
+  await page.evaluate(()=>{
+    delete visualViewport.height
+    visualViewport.dispatchEvent(new Event('resize'))
+  })
+  assert.ok((await input.boundingBox()).y>500)
+})

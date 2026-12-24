@@ -19,6 +19,25 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
     setInput(value)
     onComposing(!!value.trim())
   }
+  const panel=useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    // Some mobile keyboards only resize the visual viewport. Leave pinch
+    // zoom alone so text can still be enlarged without relaying out the chat.
+    const viewport=window.visualViewport
+    const main=panel.current?.closest('main')
+    if (!viewport || !main) return
+    const resize=()=>{
+      if (viewport.scale===1 && viewport.height>0)
+        main.style.setProperty('--chat-height',viewport.height+'px')
+      else main.style.removeProperty('--chat-height')
+    }
+    resize()
+    viewport.addEventListener('resize',resize)
+    return ()=>{
+      viewport.removeEventListener('resize',resize)
+      main.style.removeProperty('--chat-height')
+    }
+  },[])
   const [count,more]=useState(20)
   const log=useRef<HTMLDivElement>(null)
   const last=m.turns.at(-1)
@@ -26,7 +45,7 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
   useEffect(()=>{
     if (log.current) log.current.scrollTop=log.current.scrollHeight
   },[last?.id,last?.resolution,partial,prompt,summary])
-  return <div className="conversation">
+  return <div ref={panel} className="conversation">
     {!last && !summary && partial===undefined?<div className="welcome"><Presence/>
       <h1>Aura</h1>
     </div>:

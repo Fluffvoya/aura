@@ -4,7 +4,15 @@ body {margin:0;min-height:100dvh}
 main { max-width:850px; padding:22px 32px 40px }
 main.home {max-width:1040px}
 .companion-page:not([hidden]) {display:contents}
-main.home:has(.companion-page:not([hidden]) .conversation) { min-height:100dvh; display:flex; flex-direction:column; padding-bottom:max(18px,env(safe-area-inset-bottom)) }
+main.home:has(.companion-page:not([hidden]) .conversation) {
+  height:var(--chat-height,100dvh);
+  container:chat / size;
+  display:flex;flex-direction:column;
+  padding-top:max(var(--chat-top,22px),env(safe-area-inset-top));
+  padding-bottom:max(18px,env(safe-area-inset-bottom));
+  padding-left:max(var(--chat-gutter,32px),env(safe-area-inset-left));
+  padding-right:max(var(--chat-gutter,32px),env(safe-area-inset-right))
+}
 main>header { min-height:54px;margin-bottom:26px;gap:12px; position:relative }
 header strong {font-family:Georgia,serif; font-weight:400;letter-spacing:-1px;font-size:2rem;gap:7px}
 header strong svg {color:var(--brand);width:28px;height:28px;fill:#ce6843}
@@ -37,7 +45,7 @@ section,fieldset,.shelf button {border:1px solid var(--line)}
 .blank {text-align:center;padding:60px 14px;margin-top:20px}
 .blank svg {height:42px;width:42px;color:var(--brand)}
 .conversation {flex:1;display:flex;flex-direction:column;min-height:0}
-.welcome {text-align:center;display:flex;flex:1;align-items:center;justify-content:center;flex-direction:column;padding-bottom:clamp(28px,6vh,68px)}
+.welcome {min-height:0;text-align:center;display:flex;flex:1;align-items:center;justify-content:center;flex-direction:column;padding-bottom:clamp(28px,6vh,68px)}
 .presence {display:block;width:min(400px,100%);overflow:visible}
 .welcome .presence {height:clamp(165px,34dvh,322px)}
 .breath {animation:breathe 7s ease-in-out infinite;transform-origin:center}
@@ -62,11 +70,25 @@ section,fieldset,.shelf button {border:1px solid var(--line)}
 .provider .actions {margin:18px 0 0;gap:12px}
 .provider .actions button {flex:1;min-height:48px;border:1px solid var(--line)}
 .provider .actions .primary {color:white}
-.send {display:grid;place-items:center;min-height:48px;width:48px;padding:0;border-radius:50%;background:var(--brand);color:white}
+.send {flex:none;display:grid;place-items:center;min-height:48px;width:48px;padding:0;border-radius:50%;background:var(--brand);color:white}
 .send:enabled:hover,.primary:enabled:hover {background:#873619}
 .send:disabled {background:var(--soft);color:var(--brand);opacity:1}
-.stream {flex:1;height:0;flex-basis:0;min-height:185px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;padding:10px}
-.home:has(.companion-page:not([hidden]) .stream) {height:100dvh}
+.stream {flex:1;height:0;flex-basis:0;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;padding:10px}
+@container chat (max-height:480px) {
+  main>header {margin-bottom:6px;min-height:48px}
+  .welcome {padding-bottom:0}
+  .welcome .presence {min-height:0;max-height:24cqh}
+  .welcome h1 {font-size:1.6rem;margin-bottom:4px}
+  .composer textarea {max-height:3.2em}
+  .composer {padding:5px 8px}
+  .engine {margin:2px 4px 5px}
+  .conversation>.chat-tool {max-height:20cqh}
+}
+@container chat (max-height:270px) {
+  .welcome .presence {display:none}
+  .welcome h1 {font-size:1.25rem}
+  .composer textarea {max-height:1.6em}
+}
 article {margin:8px 0 22px}
 .mine {overflow-wrap:anywhere;margin-left:auto;max-width:84%;width:fit-content;padding:12px 18px;background:var(--soft);border-radius:19px 19px 5px 19px;white-space:pre-wrap}
 .answer {margin-top:16px;align-items:flex-start;gap:12px;line-height:1.8;max-width:94%}
@@ -79,12 +101,12 @@ article {margin:8px 0 22px}
 .gate h1 {font-size:1.4rem;margin:0}
 .gate footer {margin:12px 0}
 @media(max-width:780px) {
-  main {padding:14px 18px 32px}
+  main {--chat-top:14px;--chat-gutter:18px;padding:14px 18px 32px}
   header>span {display:none}
   header nav button {padding:0 11px}
 }
 @media(max-width:660px) {
-  main {padding:max(10px,env(safe-area-inset-top)) 14px 26px}
+  main {--chat-top:10px;--chat-gutter:14px;padding:max(10px,env(safe-area-inset-top)) 14px 26px}
   main>header:has(nav) {margin-bottom:62px}
   header strong {font-size:1.75rem}
   header>span {display:block;font-size:.8rem}
