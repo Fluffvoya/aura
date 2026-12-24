@@ -1,6 +1,6 @@
 import type { Mind, MindAction, Tone, Memory, Turn } from '../../packages/contracts/mind.ts'
 
-import { mention, canGreet, greetingTime, greetingReceipt, quietRequest, quietDeadline, allowedTopic, declinedTopic, invitationReply, asksName, preferenceQuestion, negativePreference, personalFact, preferenceTopic, topicKey, privateMessage, upcoming, goal, relation } from './conversation.ts'
+import { mention, canGreet, greetingTime, greetingReceipt, quietRequest, quietDeadline, allowedTopic, declinedTopic, topicCommand, invitationReply, asksName, preferenceQuestion, negativePreference, personalFact, preferenceTopic, topicKey, privateMessage, upcoming, goal, relation } from './conversation.ts'
 
 import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
@@ -80,7 +80,7 @@ function covers(topic:string,item:Pick<Memory,'kind'|'value'>) {
 function blockedTopics(m:Mind) {
   const blocked=new Set<string>()
   for (const t of m.turns) {
-    if (t.local || t.tool || !/主动|再问|再提|再聊/.test(t.text)) continue
+    if (t.local && t.reason!=='话题边界' || t.tool || !/主动|再问|再提|再聊/.test(t.text)) continue
     const denied=invitationReply(t.text)==='never' && declinedTopic(t.text)
     const allowed=allowedTopic(t.text)
     if (denied) blocked.add(boundaryKey(denied))
@@ -302,7 +302,7 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
   }
   m.turns.push(turn)
   if (isStyleCue(turn.text)) refreshStyle(m)
-  const allowed=!turn.local && !turn.tool && allowedTopic(turn.text)
+  const allowed=(!turn.local || turn.reason==='话题边界') && !turn.tool && allowedTopic(turn.text)
   if (allowed) {
     const blocked=blockedTopics(m)
     for (const item of m.memories) if (covers(boundaryKey(allowed),item) &&
@@ -316,6 +316,16 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
 
 export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) {
   switch (a.type) {
+    case 'topicBoundary': {
+      const text=required(a.text)
+      const command=topicCommand(text)
+      if (!command) throw Error('invalid')
+      const reply=command.enabled?'已解除这条话题限制。其他限制和免打扰仍然有效。':
+        '以后不会主动聊这个话题。接下来 24 小时也不会主动问候。'
+      appendTurn(m,{id:crypto.randomUUID(),text,at:now,tone:'平静',explicit:false,style:m.style,
+        local:true,reason:'话题边界',reply})
+      break
+    }
     case 'greetingWindow': {
       const text=required(a.text)
       const quietEnd=quietRequest(text,now)
