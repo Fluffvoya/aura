@@ -124,9 +124,9 @@ export function mention(text:string,person:{person:string;role:string}) {
   const at=text.indexOf(person.person)
   if (at<0) return
   const prefix=text.slice(0,at)
-  const role=prefix.match(rolePrefix)?.[1]
+  const role=prefix.replace(/^(?:你)?(?:还)?记得/,'').match(rolePrefix)?.[1]
   if (role && role!==person.role) return
-  return {subject:!prefix || !!role,rest:text.slice(at+person.person.length)}
+  return {subject:!prefix || rolePrefix.test(prefix),rest:text.slice(at+person.person.length)}
 }
 export function goal(value:string) {
   return lifeGoal(value) ?? value.match(upcoming)?.[1] ??
@@ -159,6 +159,12 @@ export function personalFact(m:Mind,text:string):Pick<Memory,'value'|'kind'>|und
     return {kind:'经历',value}
 }
 
+// Only interchangeable terms can supersede a preference. Related activities
+// such as morning and evening runs remain separate facts.
+export function topicKey(text:string) {
+  return text.replace(/(?:遛弯|漫步)$/,'散步').replace(/^单车$/,'自行车')
+    .replace(/影片$/,'电影').replace(/看书$/,'阅读').replace(/下厨$/,'做饭')
+}
 export function preferenceTopic(value:string) {
   const match=value.match(preferencePattern)
   if (match) return (match[1].match(/[吃喝]$/)?.[0]??'')+match[2].trim()
