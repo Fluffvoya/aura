@@ -13,6 +13,9 @@ import { addDays, dayKey, local } from './util.ts'
 import { instant, expand, DAY } from '../../core/components/time.ts'
 import type { AuraBridge, Change, Editor, Draft, Management, Entry, Preview, Profile, Snapshot } from '../contracts/calendar.ts'
 const Companion=lazy(async()=>({default:(await import('./companion.tsx')).Companion}))
+import { dueAlarms } from '../../core/components/chat.ts'
+const Notices=lazy(async()=>({default:(await import('./chatTools.tsx')).Notices}))
+import type { Turn } from '../contracts/mind.ts'
 import { Icon } from './presence.tsx'
 import type { MindAction } from '../contracts/mind.ts'
 import './style.css'
@@ -27,13 +30,14 @@ const errors: Record<string, string> = {
   conflict:'回收站已有相同来源的日程，请先恢复。',detached:'请先选择无法匹配的例外如何处理。',invalid:'请检查各项输入。',denied:'日历不可写，或会话已锁定。',range:'日期或文件超出可处理范围。',
   rule:'请检查重复次数、日期和星期。',backup:'备份校验失败，原数据未变。',
   stale: '数据或权限已变化，或预览已过期。请核对后重新预览。',
+  pastAlarm:'这张卡片的时间已经过去，请重新告诉我日期和时间。',
   time: '结束时间须晚于开始时间，请检查日期和时间。',
   title: '请填写日程标题。', zone: '请检查设备时区。'
 }
 
 const primary = {chat:'对话', memory:'记忆', toolbox:'工具'}
 const utilities = {today:'今天', assistant:'项目与资料', calendar:'日历', plan:'安排时间', reminders:'提醒', records:'操作记录', tools:'管理与备份'}
-const descriptions = {today:'待办、简报与今天的安排',assistant:'收件箱、任务、追踪与周报',calendar:'查看日程、查找空闲时间',plan:'用文字创建或调整日程',reminders:'提醒队列与模拟投递',records:'查看日程操作回执',tools:'日历集、文件交换与工具数据备份'}
+const descriptions = {today:'待办、简报与今天的安排',assistant:'收件箱、任务、追踪与周报',calendar:'查看日程、查找空闲时间',plan:'用文字创建或调整日程',reminders:'到点提醒与模拟登记',records:'查看日程操作回执',tools:'日历集、文件交换与工具数据备份'}
 const routes = {...primary,...utilities}
 type Route = keyof typeof routes
 
@@ -160,6 +164,24 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
     if (due) check(due.id,true)
   },[data?.assistant,data?.toolsPaused])
 
+  useEffect(()=>{
+    if (!data || data.toolsPaused) return
+    const now=Date.now()
+    // Wake at the next deadline as well as reconciling every 30 seconds.
+    const next=Object.values(data.deliveries).reduce((t,d)=>d.at&&d.at>now&&d.at<t?d.at:t,Infinity)
+    const timer=next-now<=60000?window.setTimeout(()=>void refresh().catch(()=>warn('提醒检查失败')),next-now):undefined
+    if (data.allowed && data.desktop && typeof Notification!=='undefined' && Notification.permission==='granted') {
+      for (const {id,at} of dueAlarms(data,now)) {
+        if (now-at>60000||data.deliveries[id].notified) continue
+        void bridge.claimAlarm(id,at).then(ok=>{
+          if (!ok) return
+          const notification=new Notification('Aura · 日程提醒',{body:'有一项提醒到时间了，打开对话查看。'})
+          notification.onclick=()=>{window.focus();go('chat');notification.close()}
+        }).catch(()=>warn('浏览器通知未能显示，请在对话中查看提醒。'))
+      }
+    }
+    return ()=>window.clearTimeout(timer)
+  },[bridge,data])
   function check(id:string,scheduled=false) {
     const run=()=>bridge.check(id,scheduled)
     const request=navigator.locks
@@ -217,6 +239,21 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
         stream(undefined)
         generation.current=null
       }
+    })
+  }
+  function saveTool(turn:Turn) {
+    const tool=turn.tool
+    if (!data || !tool || turn.resolution) return
+    void perform(async()=>{
+      if (tool.kind==='task') await bridge.confirmTask(turn.id,data.mind.version)
+      else if (tool.kind==='schedule') {
+        const p=await bridge.prepare({action:'create',draft:tool.draft},turn.id)
+        if (p.conflicts.length&&!window.confirm('时间冲突，仍要保存吗？\n'+p.conflicts.map(e=>
+          local(e.start).replace('T',' ')+' '+(e.details?.private?'私密日程':e.title)).join('\n'))) return
+        await bridge.commit({operationId:p.operationId,previewId:p.previewId})
+        await bridge.reconcile()
+      }
+      await refreshMind()
     })
   }
   function assist(action:Action,done?:()=>void) {
@@ -358,14 +395,26 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
       </select></label>
       <label><input type="checkbox" checked={!!data?.allowed} disabled={!data || busy}
         onChange={e => {const value = e.target.checked; void perform(async () => {await bridge.permission(value); await refresh()})}}/>允许模拟通知</label>
-      <p>{profile==='local'?'使用此浏览器的人可以直接查看聊天记录。':'当前打开的是旧版加密记录。'}模拟登记不会发送系统通知。</p>
+      {typeof Notification!=='undefined' && <label><input type="checkbox" checked={!!data?.desktop && Notification.permission==='granted'}
+        disabled={busy||!data||!data.allowed} onChange={e=>{
+          const enabled=e.target.checked
+          void perform(async()=>{
+            if (enabled && await Notification.requestPermission()!=='granted') {
+              warn('浏览器未授权通知，仍可在对话页查看提醒。')
+              return
+            }
+            await bridge.desktopNotifications(enabled)
+            await refresh()
+          })
+        }}/> 同时发送浏览器通知（需保持页面运行，后台可能延迟）</label>}
+      <p>{profile==='local'?'使用此浏览器的人可以直接查看聊天记录。':'当前打开的是旧版加密记录。'}浏览器通知只显示通用提示，关闭页面后无法唤醒。</p>
     </section>}
     {!draft && utility && data?.toolsPaused && <p>工具自动运行已暂停，可在工具页恢复。</p>}
     {!draft && utility && <div className="crumb">
       <button onClick={()=>go('toolbox')}><Icon name="back"/>工具</button> / {routes[route]}
     </div>}
     {core && error && <aside role="alert">{error}</aside>}
-    {data && <div className="companion-page" hidden={settings || !core || !!draft}><Suspense fallback={<p>正在打开对话…</p>}><Companion model={data.model} partial={partial} stop={stop} m={data.mind} page={route==='memory'?'memory':'chat'} go={go} act={converse} busy={busy}/></Suspense></div>}
+    {data && <div className="companion-page" hidden={settings || !core || !!draft}><Suspense fallback={<p>正在打开对话…</p>}><Companion data={data} save={saveTool} notices={<Notices data={data} busy={busy} profile={profile} manage={manage} open={()=>go('assistant')}/>} model={data.model} partial={partial} stop={stop} m={data.mind} page={route==='memory'?'memory':'chat'} go={go} act={converse} busy={busy}/></Suspense></div>}
     {!draft && route==='toolbox' && <div className="space">
       <h1>工具</h1><p>按需打开。这里的数据不会自动进入共同记忆。</p>
       {data && <label><input type="checkbox" checked={!data.toolsPaused} disabled={busy} onChange={e=>{
@@ -505,8 +554,8 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
       })}
     </>}
     {!draft && route === 'reminders' && <>
-      <h1>模拟提醒</h1>
-      <p>{data?.platform} · {data?.allowed ? '仅模拟登记和点击，不发送系统通知' : '通知权限已关闭'}</p>
+      <h1>日程提醒</h1>
+      <p>{data?.platform} · {data?.allowed ? (data.desktop?'已选择浏览器通知，需页面运行并授权':'仅应用内提醒') : '通知权限已关闭'}</p>
       {data && <p>已登记 {Object.values(data.deliveries).filter(d => d.state==='accepted').length} 项 · 已错过 {Object.values(data.deliveries).filter(d => d.state==='expired').length} 项 · 重复日程滚动检查未来 120 天</p>}
       {data && !Object.keys(data.deliveries).length && <section>暂无提醒</section>}
       {data && Object.entries(data.deliveries).sort(([,a],[,b]) => (a.at ?? 0) - (b.at ?? 0)).map(([id,d]) =>
