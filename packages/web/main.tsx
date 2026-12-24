@@ -13,6 +13,7 @@ import { addDays, dayKey, local } from './util.ts'
 import { instant, expand, DAY } from '../../core/components/time.ts'
 import type { AuraBridge, Change, Editor, Draft, Management, Entry, Preview, Profile, Snapshot } from '../contracts/calendar.ts'
 const Companion=lazy(async()=>({default:(await import('./companion.tsx')).Companion}))
+import { restedSinceChat } from '../../core/components/mind.ts'
 import { dueAlarms, dueTasks } from '../../core/components/chat.ts'
 const Notices=lazy(async()=>({default:(await import('./chatTools.tsx')).Notices}))
 import type { Turn } from '../contracts/mind.ts'
@@ -119,8 +120,9 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
       select(addDays(new Date(), 0))
     }
   }, [route, draft, data, day])
+  const chatReady=useRef(false)
   async function refresh() {
-    await bridge.reconcile()
+    await bridge.reconcile({allowGreeting:chatReady.current && !document.hidden})
     setData(await bridge.read())
   }
   async function perform(fn: () => Promise<void>) {
@@ -143,7 +145,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
     const page = location.hash.slice(1)
     const initial=target?'calendar':Object.hasOwn(routes,page)?page as Route:'chat'
     go(initial)
-    void bridge.reconcile().then(() => bridge.read()).then(async snapshot => {
+    void bridge.reconcile({allowGreeting:false}).then(() => bridge.read()).then(async snapshot => {
       setData(snapshot)
       if (target) {
         const event = await bridge.resolveNotification(target)
@@ -213,9 +215,27 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
     setData(await bridge.read())
   }
   const [composing,setComposing]=useState(false)
+  // Timers and focus callbacks outlive a single route. Only let the active
+  // chat spend a check-in opportunity, including on the first foreground read.
+  const available=!!data?.model?.contextual && data.model.enabled && data.model.memory &&
+    !composing && !busy && !draft && !settings && route==='chat'
+  useEffect(()=>{
+    chatReady.current=available
+    if (!available) return
+    const resume=()=>{
+      if (!document.hidden && restedSinceChat(data.mind,Date.now()))
+        void refresh().catch(()=>warn('本地数据读取失败，请重试。'))
+    }
+    resume()
+    document.addEventListener('visibilitychange',resume)
+    return ()=>{
+      chatReady.current=false
+      document.removeEventListener('visibilitychange',resume)
+    }
+  },[available,bridge])
   const pending=data?.mind.prompt
   useEffect(()=>{
-    if (composing || !pending || pending.text || pending.attempted || route!=='chat' || settings || busy || draft || !data?.model?.contextual) return
+    if (!available || !pending || pending.text || pending.attempted) return
     const controller=new AbortController()
     const start=()=>{
       if (document.hidden || controller.signal.aborted) return
@@ -230,7 +250,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
     document.addEventListener('visibilitychange',visibility)
     start()
     return ()=>{controller.abort();document.removeEventListener('visibilitychange',visibility)}
-  },[composing,pending?.at,pending?.text,route,settings,busy,draft,data?.mind.version])
+  },[available,pending?.at,pending?.text,data?.mind.version])
   function converse(action:MindAction,done?:()=>void) {
     if (!data) return
     if (action.type==='say' && !data.model?.enabled) {configure(true);return}
@@ -267,7 +287,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
         if (p.conflicts.length&&!window.confirm('时间冲突，仍要保存吗？\n'+p.conflicts.map(e=>
           local(e.start).replace('T',' ')+' '+(e.details?.private?'私密日程':e.title)).join('\n'))) return
         await bridge.commit({operationId:p.operationId,previewId:p.previewId})
-        await bridge.reconcile()
+        await bridge.reconcile({allowGreeting:false})
       }
       await refreshMind()
     })
