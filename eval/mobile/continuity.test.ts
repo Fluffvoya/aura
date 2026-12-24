@@ -317,3 +317,27 @@ test('ambiguous roles, hypothetical statements and third parties do not acquire 
     assert.equal(say(m,text,1).source,undefined,text)
   assert.ok(m.memories.every(item=>!item.updates))
 })
+
+test('name fragments inside English words cannot select a person or update the wrong one',()=>{
+  const m=freshMind()
+  const ann=say(m,'我的朋友叫Ann')
+  say(m,'Ann喜欢咖啡')
+  for (const text of ['Anniversary 是什么意思？','JoAnn喜欢咖啡吗？','Anna喜欢什么？','Ann2喜欢什么？'])
+    assert.equal(say(m,text).source,undefined,text)
+  const anna=say(m,'我的同事叫Anna')
+  assert.equal(say(m,'Anna喜欢奶茶').source,anna.id)
+  assert.equal(say(m,'你还记得Anna喜欢什么吗？').source,anna.id)
+  assert.equal(say(m,'Ann喜欢什么？').source,ann.id)
+  assert.equal(say(m,'Ann和Anna喜欢什么？').source,undefined)
+  assert.equal(say(m,'Anna和Ann喜欢什么？').source,undefined)
+})
+
+test('pet role variants do not create a second pet or split its preference history',()=>{
+  const m=freshMind()
+  const cat=say(m,'我家的猫咪叫豆包')
+  say(m,'我家的猫叫豆包')
+  assert.equal(m.memories.length,1)
+  assert.equal(say(m,'我家猫喜欢吃鱼').source,cat.id)
+  assert.equal(say(m,'我的猫咪豆包还喜欢吃鱼吗？').source,cat.id)
+  assert.equal(say(m,'我的猫叫什么？').source,cat.id)
+})
