@@ -36,13 +36,12 @@ for (const platform of ['Android','iOS'] as const) {
     a.close()
   })
 
-  test(platform+' C02/C03: explicit memory, durable corrections and removal of dependent replies',async()=>{
+  test(platform+' C02/C03: automatic memory, durable corrections and removal of dependent replies',async()=>{
     const a=await connect('A',password,true,()=>start)
     const say=(text:string)=>({type:'say' as const,text})
     const first=(await send(a,say('我喜欢雨天散步'))).turns[0]
     const ask=say('你还记得我喜欢什么吗？')
-    assert.equal((await send(a,ask)).turns.at(-1)?.source,undefined)
-    await send(a,{type:'keep',id:first.id})
+    assert.equal((await send(a,ask)).turns.at(-1)?.source,first.id)
     a.close()
     const b=await connect('A',password,false,()=>start+day)
     const recalled=(await send(b,ask)).turns.at(-1)!
@@ -102,7 +101,7 @@ test('C06: dual consent, quiet hours, cooldown, revocation and deletion',()=>{
   const m=freshMind()
   applyMind(m,{type:'say',text:'我喜欢听雨'},start)
   const id=m.turns[0].id
-  applyMind(m,{type:'keep',id},start)
+  assert.equal(m.memories[0].id,id)
   applyMind(m,{type:'initiative',enabled:true},start)
   reflect(m,start+day)
   assert.ok(!m.prompt)
@@ -154,7 +153,7 @@ test('working context expires and explicit emotional memories allow uncertain as
   assert.equal(m.turns.at(-1)?.source,id)
   applyMind(m,{type:'say',text:'我刚才说了什么？'},start+hour)
   assert.equal(m.turns.at(-1)?.source,undefined)
-  applyMind(m,{type:'keep',id},start+hour)
+  assert.equal(m.memories[0].id,id)
   applyMind(m,{type:'say',text:'小提琴演出成功了'},start+day)
   assert.match(m.turns.at(-1)!.reply,/紧张.*有关吗/)
   applyMind(m,{type:'say',text:'不是'},start+day+60000)

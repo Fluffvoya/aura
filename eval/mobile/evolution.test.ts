@@ -13,16 +13,14 @@ function say(m:Mind,text:string,at=start) {
 }
 function keep(m:Mind,text:string) {
   const {id}=say(m,text)
-  applyMind(m,{type:'keep',id},start)
+  if (!m.memories.some(x=>x.id===id)) applyMind(m,{type:'keep',id},start)
   return id
 }
 
-test('D01: opt-in semantic recall, ambiguity, explicit refusal, corrections and deletion',()=>{
+test('D01: semantic recall by default, ambiguity, explicit refusal, corrections and deletion',()=>{
   const m=freshMind()
   const id=keep(m,'我喜欢雨天散步')
   const query='还记得遛弯吗？'
-  assert.equal(say(m,query).source,undefined)
-  applyMind(m,{type:'associations',enabled:true},start)
   const match=say(m,query)
   assert.equal(match.source,id)
   assert.match(match.reason,/遛弯.*散步/)
