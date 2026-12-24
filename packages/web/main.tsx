@@ -65,6 +65,16 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
   function stop() {
     generation.current?.abort()
   }
+  useEffect(()=>{
+    function visibility() {
+      if (document.hidden) stop()
+    }
+    document.addEventListener('visibilitychange',visibility)
+    return ()=>{
+      document.removeEventListener('visibilitychange',visibility)
+      stop()
+    }
+  },[])
   function go(to: Route, chatSettings=false) {
     stop()
     configure(to==='chat' && chatSettings)
@@ -226,6 +236,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
     if (action.type==='say' && !data.model?.enabled) {configure(true);return}
     void perform(async()=>{
       const remote=action.type==='say' && data.model?.enabled
+      if (remote && document.hidden) throw Error('cancelled')
       const controller=remote?new AbortController():null
       generation.current=controller
       if (controller) stream('')

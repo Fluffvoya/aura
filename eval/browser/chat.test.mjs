@@ -206,3 +206,61 @@ test('topic opt-out and opt-in work without a model or network',async t=>{
   assert.equal(await page.getByRole('log').locator('article').count(),2)
   assert.equal(calls.length,0)
 })
+
+async function visibility(page,hidden) {
+  await page.evaluate(hidden=>{
+    if (hidden) Object.defineProperty(document,'hidden',{configurable:true,value:true})
+    else delete document.hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+  },hidden)
+}
+
+test('backgrounding during streaming cancels the reply and preserves the unsent text',async t=>{
+  let pending
+  const {page,configure,input,send,calls}=await openChat(t,(res,index)=>{
+    if (index>1) {
+      res.setHeader('Content-Type','application/json')
+      res.end(JSON.stringify({choices:[{message:{content:'重试成功'}}]}))
+      return
+    }
+    pending=res
+    res.setHeader('Content-Type','text/event-stream')
+    res.write('data: '+JSON.stringify({choices:[{delta:{content:'尚未完成'}}]})+'\n\n')
+  })
+  await configure()
+  await send('最近在找工作')
+  await page.getByText('尚未完成',{exact:true}).waitFor()
+  await visibility(page,true)
+  pending.end('data: [DONE]\n\n')
+  await visibility(page,false)
+  await page.getByRole('button',{name:'发送'}).waitFor()
+  assert.equal(await input.inputValue(),'最近在找工作')
+  assert.equal(await page.getByRole('log').count(),0)
+  await page.getByRole('button',{name:'发送'}).click()
+  await page.getByText('重试成功',{exact:true}).waitFor()
+  assert.equal(calls.length,2)
+  assert.doesNotMatch(JSON.stringify(calls[1]),/尚未完成|相关记忆/)
+  await page.reload()
+  await input.waitFor()
+  assert.equal(await page.getByRole('log').locator('article').count(),1)
+  assert.doesNotMatch(await page.getByRole('log').innerText(),/尚未完成/)
+})
+
+test('backgrounding a connection test discards the result without enabling the draft',{timeout:15000},async t=>{
+  let ready
+  const pending=new Promise(resolve=>{ready=resolve})
+  const {page,calls}=await openChat(t,res=>ready(res))
+  await page.getByRole('button',{name:'导航与档案设置'}).click()
+  await page.getByLabel('URL').fill(new URL('/v1',page.url()).href)
+  await page.getByLabel('模型名称').fill('draft')
+  await page.getByRole('button',{name:'测试连接'}).click()
+  const result=await pending
+  await visibility(page,true)
+  result.end(JSON.stringify({choices:[{message:{content:'OK'}}]}))
+  await visibility(page,false)
+  await page.getByText('已取消连接测试，未保存配置。').waitFor()
+  assert.deepEqual(calls[0].messages,[{role:'user',content:'只回复 OK'}])
+  await page.reload()
+  await page.getByText(/请在右上角.*连接模型/).waitFor()
+  assert.equal(calls.length,1)
+})
