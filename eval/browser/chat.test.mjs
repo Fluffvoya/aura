@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
 import {preview} from 'vite'
 import {chromium} from 'playwright-core'
 
@@ -41,7 +42,7 @@ async function openChat(t,respond) {
     await page.getByLabel('URL').fill(url+'/v1')
     await page.getByLabel('模型名称').fill('test')
     await click('保存')
-    await page.getByText('已保存并启用。',{exact:true}).waitFor({state:'attached'})
+    await page.getByText('已保存并启用。',{exact:true}).waitFor()
     await click('关闭设置')
   }
   return {page,input,send,configure,calls}
@@ -263,4 +264,73 @@ test('backgrounding a connection test discards the result without enabling the d
   await page.reload()
   await page.getByText(/请在右上角.*连接模型/).waitFor()
   assert.equal(calls.length,1)
+})
+
+test('cross-origin model setup keeps receipts visible and removes saved configuration',async t=>{
+  const {page,input,send}=await openChat(t)
+  const origin=new URL(page.url()).origin
+  const requests=[]
+  const service=createServer(async (req,res)=>{
+    res.setHeader('Access-Control-Allow-Origin',origin)
+    res.setHeader('Access-Control-Allow-Headers','content-type, authorization')
+    res.setHeader('Access-Control-Allow-Methods','POST')
+    if (req.method==='OPTIONS') {
+      res.writeHead(204).end()
+      return
+    }
+    let body=''
+    for await (const part of req) body+=part
+    requests.push({url:req.url,headers:req.headers,body:JSON.parse(body)})
+    res.setHeader('Content-Type','application/json')
+    if (requests.length===2) res.writeHead(401).end('private server detail')
+    else res.end(JSON.stringify({choices:[{message:{content:'OK'}}]}))
+  })
+  await new Promise(resolve=>service.listen(0,'127.0.0.1',resolve))
+  t.after(()=>service.close())
+  const click=name=>page.getByRole('button',{name,exact:true}).click()
+  await click('导航与档案设置')
+  const url=page.getByLabel('URL')
+  const model=page.getByLabel('模型名称')
+  const secret=page.getByLabel('API Key')
+  await url.fill('http://127.0.0.1:'+service.address().port+'/custom/v1')
+  await model.fill('local-test')
+  await secret.fill('mock-token')
+  await click('测试连接')
+  await page.getByText(/连接成功。测试未更改/).waitFor()
+  assert.equal(requests[0].url,'/custom/v1/chat/completions')
+  assert.equal(requests[0].headers.origin,origin)
+  assert.equal(requests[0].headers.authorization,'Bearer mock-token')
+  assert.deepEqual(requests[0].body.messages,[{role:'user',content:'只回复 OK'}])
+  await click('保存')
+  await page.getByText('已保存并启用。').waitFor()
+  assert.equal(await secret.inputValue(),'')
+  await click('关闭设置')
+  await send('保留草稿')
+  await page.getByText(/鉴权失败/).waitFor()
+  assert.equal(await input.inputValue(),'保留草稿')
+  assert.doesNotMatch(await page.locator('body').innerText(),/private server detail|mock-token/)
+  assert.equal(requests[1].headers.authorization,'Bearer mock-token')
+  await click('导航与档案设置')
+  await page.getByText('模型服务',{exact:true}).click()
+  await url.fill('')
+  await model.fill('')
+  page.once('dialog',d=>d.accept())
+  await click('保存')
+  await page.getByText('已移除模型配置。').waitFor()
+  await page.reload()
+  await page.getByText(/请在右上角.*连接模型/).waitFor()
+  assert.equal(requests.length,2)
+})
+
+test('leaving settings releases an unsaved model key',async t=>{
+  const {page}=await openChat(t)
+  const click=name=>page.getByRole('button',{name,exact:true}).click()
+  await click('导航与档案设置')
+  const secret=page.getByLabel('API Key')
+  await secret.fill('draft-only')
+  await click('工具')
+  await secret.waitFor({state:'detached'})
+  await click('对话')
+  await secret.waitFor()
+  assert.equal(await secret.inputValue(),'')
 })

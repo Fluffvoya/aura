@@ -6,6 +6,9 @@ import {modelFailure} from '../../core/runtime/model.ts'
 export function ModelSettings({bridge,model,version,refresh}:{
   bridge:AuraBridge;model?:ModelView;version:number;refresh:()=>Promise<void>
 }) {
+  // Choose the initial disclosure state once per visit. Saving the first
+  // configuration must not collapse the panel and hide its status.
+  const [initialOpen]=useState(!model?.enabled)
   const [base,address]=useState(model?.base??'')
   const [name,rename]=useState(model?.model??'')
   const [key,secret]=useState('')
@@ -56,7 +59,8 @@ export function ModelSettings({bridge,model,version,refresh}:{
       wait(undefined)
     }
   }
-  return <section className="provider">
+  return <details open={initialOpen}><summary>模型服务</summary>
+  <section className="provider">
     <fieldset disabled={!!busy} onChange={()=>report('')}>
       <label>URL<input type="url" value={base} autoComplete="off" spellCheck={false}
         placeholder="https://api.example.com/v1" onChange={e=>{address(e.target.value);secret('')}}/></label>
@@ -72,5 +76,5 @@ export function ModelSettings({bridge,model,version,refresh}:{
       </div>
     </fieldset>
     <small role="status">{status || (model?.enabled?'当前使用 '+model.model+' · '+new URL(model.base).host:'尚未连接模型')}</small>
-  </section>
+  </section></details>
 }
