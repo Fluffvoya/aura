@@ -25,7 +25,7 @@ const labels = { pending: '提醒待登记', accepted: '模拟提醒已登记', 
 const errors: Record<string, string> = {
   password:'原口令错误或旧记录已损坏。',
   cancelled:'已停止生成，这一轮未保存。',
-  nameExists:'已有一个称呼，请到记忆中修正或遗忘原来的称呼。',
+  nameExists:'已有一个称呼。',
   cycle:'任务之间存在循环依赖，请调整前置任务。',
   conflict:'回收站已有相同来源的日程，请先恢复。',detached:'请先选择无法匹配的例外如何处理。',invalid:'请检查各项输入。',denied:'日历不可写，或会话已锁定。',range:'日期或文件超出可处理范围。',
   rule:'请检查重复次数、日期和星期。',backup:'备份校验失败，原数据未变。',
@@ -35,7 +35,7 @@ const errors: Record<string, string> = {
   title: '请填写日程标题。', zone: '请检查设备时区。'
 }
 
-const primary = {chat:'对话', memory:'记忆', toolbox:'工具'}
+const primary = {chat:'对话', toolbox:'工具'}
 const utilities = {today:'今天', assistant:'项目与资料', calendar:'日历', plan:'安排时间', reminders:'提醒', records:'操作记录', tools:'管理与备份'}
 const descriptions = {today:'待办、简报与今天的安排',assistant:'收件箱、任务、追踪与周报',calendar:'查看日程、查找空闲时间',plan:'用文字创建或调整日程',reminders:'到点提醒与模拟登记',records:'查看日程操作回执',tools:'日历集、文件交换与工具数据备份'}
 const routes = {...primary,...utilities}
@@ -354,7 +354,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
   const fields = preview
     ? preview.change.action === 'remove' ? preview.original : preview.change.draft
     : draft?.draft
-  const core=route==='chat'||route==='memory'
+  const core=route==='chat'
   const utility=Object.hasOwn(utilities,route)
   const menuOpen=settings || route!=='chat'
   return <main className={draft||utility?'workspace':'home'}>
@@ -372,6 +372,9 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
         <ModelSettings bridge={bridge} model={data.model} version={data.mind.version} refresh={refreshMind}/>
       </Suspense>
       </details>
+      <button disabled={busy || !data.mind.turns.length} onClick={()=>{
+        if (window.confirm('永久清除当前档案的全部对话和相关本地记录？工具数据将保留。')) converse({type:'clear'})
+      }}>清除对话记录</button>
       {profile==='local' && !!legacy.length && <details><summary>打开旧版记录</summary>
         <p>旧版记录独立保存。切到后台会重新锁定旧记录并返回当前对话。</p>
         {legacy.map((id,index)=><form key={id} onSubmit={e=>{
@@ -414,9 +417,9 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
       <button onClick={()=>go('toolbox')}><Icon name="back"/>工具</button> / {routes[route]}
     </div>}
     {core && error && <aside role="alert">{error}</aside>}
-    {data && <div className="companion-page" hidden={settings || !core || !!draft}><Suspense fallback={<p>正在打开对话…</p>}><Companion data={data} save={saveTool} notices={<Notices data={data} busy={busy} profile={profile} manage={manage} open={()=>go('assistant')}/>} model={data.model} partial={partial} stop={stop} m={data.mind} page={route==='memory'?'memory':'chat'} go={go} act={converse} busy={busy}/></Suspense></div>}
+    {data && <div className="companion-page" hidden={settings || !core || !!draft}><Suspense fallback={<p>正在打开对话…</p>}><Companion data={data} save={saveTool} notices={<Notices data={data} busy={busy} profile={profile} manage={manage} open={()=>go('assistant')}/>} model={data.model} partial={partial} stop={stop} m={data.mind} act={converse} busy={busy}/></Suspense></div>}
     {!draft && route==='toolbox' && <div className="space">
-      <h1>工具</h1><p>按需打开。这里的数据不会自动进入共同记忆。</p>
+      <h1>工具</h1><p>工具资料与私人对话分开保存。</p>
       {data && <label><input type="checkbox" checked={!data.toolsPaused} disabled={busy} onChange={e=>{
         const paused=!e.target.checked
         if (paused && !window.confirm('暂停工具自动运行？将停止自动检查网页、生成周报和登记提醒，保留工具数据。')) return

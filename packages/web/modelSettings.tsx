@@ -54,7 +54,7 @@ export function ModelSettings({bridge,model,version,refresh}:{
         placeholder={reuse?'已保存，留空沿用':'本机服务可留空'} onChange={e=>secret(e.target.value)}/></label>
       <label>模型名称<input value={name} maxLength={160} spellCheck={false} autoComplete="off"
         placeholder="填写服务商提供的模型 ID" onChange={e=>rename(e.target.value)}/></label>
-      <small>测试只发固定短句。保存后，服务会收到新消息、最多 4 轮近期对话及 1 条相关记忆，还会收到设备时间、时区、工具定义和可用状态，也会根据记忆生成主动问候。日历和待办查询结果只在本机显示。调用可能计费。</small>
+      <small>测试只发固定短句。保存后，服务会收到新消息、最多 4 轮近期对话及 1 条与当前话题相关的过往信息（含最多两条相关进展），还会收到设备时间、时区、工具定义和可用状态，也会根据过往交流生成主动问候。日历和待办查询结果只在本机显示。调用可能计费。</small>
       {model && <small>清空三个字段并保存即可移除配置。</small>}
       <div className="actions">
         <button type="button" onClick={()=>submit('test')} disabled={empty}>{busy==='test'?'测试中…':'测试连接'}</button>

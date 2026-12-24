@@ -14,7 +14,7 @@ async function useModel(a:AuraBridge,t:import('node:test').TestContext) {
   return t.mock.method(globalThis,'fetch',async(url:string,opts:RequestInit)=>{
     assert.equal(url,'http://localhost/v1/chat/completions')
     const body=String(opts.body)
-    const content=body.includes('雨天')?'雨天':body.includes('晴天')?'晴天':body.includes('探索')?'接下来呢？':'模型回复'
+    const content=body.includes('雨天')?'雨天':body.includes('晴天')?'晴天':body.includes('可以顺着话题提问')?'接下来呢？':'模型回复'
     return Response.json({choices:[{message:{content}}]})
   })
 }
@@ -92,12 +92,12 @@ test('C04: explicit tone overrides inference, distinct time constants and erasur
 test('C05: persistent style, stale writes, locked sessions and profile isolation',async t=>{
   const a=await connect('A',password,true,()=>start)
   const other=await connect('A',password,false,()=>start)
-  await a.converse({type:'style',style:'探索'},0)
-  await assert.rejects(other.converse({type:'style',style:'简短'},0),/stale/)
   await useModel(a,t)
+  await a.converse({type:'say',text:'多问点'},1)
+  await assert.rejects(other.converse({type:'say',text:'说短点'},1),/stale/)
   const m=await send(other,{type:'say',text:'我今天很开心'})
-  assert.match(m.turns[0].reply,/？/)
-  await send(other,{type:'keep',id:m.turns[0].id})
+  assert.match(m.turns[1].reply,/？/)
+  await send(other,{type:'keep',id:m.turns[1].id})
   other.close()
   a.close()
   await assert.rejects(a.converse({type:'clear'},3),/denied/)
