@@ -1,6 +1,6 @@
 import type { Mind, MindAction, Tone, Memory, Turn } from '../../packages/contracts/mind.ts'
 
-import { mention, canGreet, declinedTopic, invitationReply, asksName, asksPreference, personalFact, preferenceTopic, privateMessage, upcoming, goal, relation } from './conversation.ts'
+import { mention, canGreet, allowedTopic, declinedTopic, invitationReply, asksName, asksPreference, personalFact, preferenceTopic, privateMessage, upcoming, goal, relation } from './conversation.ts'
 
 import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
@@ -70,6 +70,29 @@ export function topicKey(text:string) {
 function preferenceKey(value:string) {
   const topic=preferenceTopic(value)
   return topic && topicKey(topic)
+}
+// Replay only explicit, named boundaries. A refusal of "this" stays with
+// its source. Reopening a narrower topic cannot lift a broader refusal.
+function boundaryKey(topic:string) {
+  if (topic==='求职') return '找工作'
+  return groups.find(g=>g.includes(topic))?.[0]??topicKey(topic)
+}
+function covers(topic:string,item:Pick<Memory,'kind'|'value'>) {
+  const aliases=groups.find(g=>g.includes(topic))??[topic]
+  return aliases.some(word=>item.value.includes(word)) ||
+    item.kind==='偏好' && preferenceKey(item.value)===topic ||
+    item.kind==='经历' && goal(item.value)===topic
+}
+function blockedTopics(m:Mind) {
+  const blocked=new Set<string>()
+  for (const t of m.turns) {
+    if (t.local || t.tool || !/主动|再问|再提|再聊/.test(t.text)) continue
+    const denied=invitationReply(t.text)==='never' && declinedTopic(t.text)
+    const allowed=allowedTopic(t.text)
+    if (denied) blocked.add(boundaryKey(denied))
+    if (allowed) blocked.delete(boundaryKey(allowed))
+  }
+  return [...blocked]
 }
 export const associationLimit=128
 function topicGroups(text:string) {
@@ -159,7 +182,7 @@ export function prepareTurn(m:Mind,action:Extract<MindAction,{type:'say'}>,now:n
   }
   // Collect possible evidence only. The runtime handles replies and local tool cards.
   if (context) turn.source=context.id
-  else if (!turn.local && !invitationReply(text) && !cue &&
+  else if (!turn.local && !invitationReply(text) && !allowedTopic(text) && !cue &&
     !/别提|不要提|不想聊|别联想|不要联想|^(不是|不对|猜错了|忘记|忘掉|删除)/.test(text)) {
     const fact=personalFact(m,text)
     if (fact?.kind==='称呼' || fact?.kind==='偏好') return turn
@@ -233,9 +256,7 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
       const source=m.prompt?.text && canGreet(m,turn.at)?m.prompt.source:
         recent?last.source??last.id:undefined
       if (topic) {
-        const synonyms=groups.find(g=>g.includes(topic))??[topic]
-        for (const x of m.memories) if (synonyms.some(word=>x.value.includes(word)) ||
-          x.kind==='偏好' && preferenceKey(x.value)===topicKey(topic)) x.declined=true
+        for (const x of m.memories) if (covers(boundaryKey(topic),x)) x.declined=true
       } else {
         const item=m.memories.find(x=>x.id===source)
         if (item) item.declined=true
@@ -263,11 +284,18 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
       if (old) old.local=true
       m.memories=m.memories.filter(x=>x!==prior)
     }
+    const blocked=blockedTopics(m)
     m.memories.unshift({...fact,id:turn.id,at:turn.at,revision:1,pinned:replaced.some(x=>x.pinned),
-      ...(replaced.some(x=>x.declined)?{declined:true}:{})})
+      ...(replaced.some(x=>x.declined) || blocked.some(topic=>covers(topic,fact))?{declined:true}:{})})
   }
   m.turns.push(turn)
   if (isStyleCue(turn.text)) refreshStyle(m)
+  const allowed=!turn.local && !turn.tool && allowedTopic(turn.text)
+  if (allowed) {
+    const blocked=blockedTopics(m)
+    for (const item of m.memories) if (covers(boundaryKey(allowed),item) &&
+        !blocked.some(topic=>covers(topic,item))) delete item.declined
+  }
   delete m.prompt
 }
 

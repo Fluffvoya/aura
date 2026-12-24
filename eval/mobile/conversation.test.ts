@@ -251,6 +251,33 @@ test('explicit topics and their synonyms can be declined independently of an inv
   assert.equal(m.prompt?.source,other.id)
 })
 
+test('named boundaries survive new synonyms and reopening, until an explicit opt-in',()=>{
+  const m=freshMind()
+  say(m,'我喜欢摄影')
+  say(m,'以后别主动聊摄影了')
+  const restored:Mind=structuredClone(m)
+  say(restored,'我喜欢拍照',start+day)
+  say(restored,'以后可以主动聊摄影了吗？',start+day)
+  reflect(restored,start+3*day)
+  assert.ok(!restored.prompt)
+  say(restored,'以后可以主动聊拍照了',start+4*day)
+  assert.ok(restored.memories.every(x=>!x.declined))
+  reflect(restored,start+5*day)
+  assert.ok(restored.prompt)
+})
+
+test('refusing a topic before the first goal blocks later attempts without silencing other goals',()=>{
+  const m=freshMind()
+  say(m,'以后别主动聊求职了')
+  say(m,'最近在找工作',start+day)
+  say(m,'找到工作了',start+2*day)
+  const other=say(m,'最近在准备搬家',start+3*day)
+  say(m,'最近在找工作',start+4*day)
+  assert.ok(m.memories[0].declined)
+  reflect(m,start+6*day)
+  assert.equal(m.prompt?.source,other.id)
+})
+
 test('an unsent greeting cannot become the subject of a refusal or resolve a short answer',()=>{
   const m=freshMind()
   say(m,'我在准备考试')
