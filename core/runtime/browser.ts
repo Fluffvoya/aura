@@ -139,7 +139,13 @@ export async function connect(profile: Profile, password: string | undefined, se
         if (text.includes(skipGreeting)) return
         await run('readwrite',s=>{
           const p=s.mind.prompt
-          if (!signal.aborted && version===s.mind.version && p?.source===claim.id && canGreet(s.mind,now())) p.text=text
+          if (signal.aborted || version!==s.mind.version || p?.source!==claim.id || !canGreet(s.mind,now())) return
+          const item=s.mind.memories.find(x=>x.id===claim.id)
+          if (!item) return
+          p.text=text
+          // Record the evidence date only once the greeting is available.
+          // A skip, cancellation or failed request must not consume an update.
+          item.greetedThrough=item.at
         })
       })
     },
