@@ -1,6 +1,6 @@
 import type { ModelInput, ModelSettings } from '../../packages/contracts/model.ts'
 import type { Mind, Turn } from '../../packages/contracts/mind.ts'
-import {canGreet,privateMessage,invitationReply,personalFact} from '../components/conversation.ts'
+import {canGreet,privateMessage,invitationReply,personalFact,topicCommand} from '../components/conversation.ts'
 import {summary} from '../components/continuity.ts'
 import { isStyleCue } from '../components/style.ts'
 import { feeling } from '../components/mind.ts'
@@ -82,7 +82,7 @@ export function modelPrompt(m:Mind,turn:Turn,context:string|undefined,config:Mod
       if (!needed.has(t.id)) continue
       if (t.local || t.source || t.reason==='已失效' || t.reason==='等待明确确认' ||
           t.history?.some(id=>privateIds.has(id)) ||
-          !privateIds.has(t.id) && !t.tool && (isStyleCue(t.text) || personalFact(classifier,t.text))) privateIds.add(t.id)
+          !privateIds.has(t.id) && !t.tool && (isStyleCue(t.text) || topicCommand(t.text) || personalFact(classifier,t.text))) privateIds.add(t.id)
     }
     for (const t of candidates) {
       if (privateIds.has(t.id)) continue

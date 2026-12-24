@@ -566,3 +566,50 @@ test('an inferred milestone asks the model to keep the subject uncertain',()=>{
   say(m,'今天终于刷完第一轮了',start+5*day)
   assert.match(JSON.stringify(preview(m,'还记得考研吗？',start+6*day)),/目标未确认/)
 })
+
+test('named topic boundaries work offline, survive reopening and stay out of ordinary history',async t=>{
+  globalThis.indexedDB=new IDBFactory()
+  let now=start
+  const open=()=>connect('local',undefined,false,()=>now)
+  let a=await open()
+  t.after(()=>a.close())
+  const bodies:string[]=[]
+  t.mock.method(globalThis,'fetch',async(_url:string,opts:RequestInit)=>{
+    bodies.push(String(opts.body))
+    return Response.json({choices:[{message:{content:'收到'}}]})
+  })
+  const text='以后别主动聊摄影了'
+  await assert.rejects(a.converse({type:'say',text},0),/modelPrivate/)
+  await a.converse({type:'topicBoundary',text},0)
+  a.close()
+  a=await open()
+  await a.configureModel({base:'http://localhost/v1',model:'test',history:true,memory:true,contextual:true,enabled:true},1)
+  await a.converse({type:'say',text:'我喜欢拍照'},2)
+  now+=3*day
+  await a.reconcile()
+  const {mind}=await a.read()
+  assert.ok(mind.memories[0].declined)
+  assert.ok(!mind.prompt)
+  await a.converse({type:'topicBoundary',text:'以后可以主动聊拍照了'},mind.version)
+  await a.converse({type:'say',text:'你好'},mind.version+1)
+  now+=day
+  await a.reconcile()
+  assert.equal((await a.read()).mind.prompt?.source,mind.memories[0].id)
+  assert.equal(bodies.length,2)
+  assert.doesNotMatch(bodies.join(''),/摄影|主动聊拍照|话题限制|24 小时/)
+})
+
+test('only explicit named topic instructions can be applied as local boundaries',()=>{
+  const m=freshMind()
+  for (const text of ['以后别主动聊这个了','以后可以主动聊天了','以后别主动提醒我了','以后可以主动提醒我了',
+    '她希望以后别主动聊摄影了','以后可以主动聊摄影了吗？'])
+    assert.throws(()=>applyMind(m,{type:'topicBoundary',text},start),/invalid/)
+  assert.deepEqual(m,freshMind())
+  say(m,'我喜欢摄影')
+  reflect(m,start+day)
+  assert.ok(m.prompt)
+  applyMind(m,{type:'topicBoundary',text:'以后别主动聊拍照了'},start+day)
+  assert.ok(!m.prompt)
+  assert.equal(m.quietUntil,start+2*day)
+  assert.ok(m.memories[0].declined)
+})
