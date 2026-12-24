@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {IDBFactory} from 'fake-indexeddb'
 import {freshMind,reflect} from '../../core/components/mind.ts'
+import {forgetRequest} from '../../core/components/forget.ts'
 import {timeline} from '../../core/components/continuity.ts'
 import {connect} from '../../core/runtime/browser.ts'
 import type {Mind} from '../../packages/contracts/mind.ts'
@@ -102,7 +103,15 @@ test('job search survives reopening, limits model context and forgets related pr
   const {mind}=await a.read()
   const job=mind.memories.find(x=>x.value==='最近在找工作')!
   assert.ok(job.closed)
-  await a.converse({type:'forget',id:job.id},mind.version)
+  body=''
+  const command='忘掉找工作这件事'
+  const request=forgetRequest(mind,command)
+  assert.ok(request && 'item' in request && request.item.id===job.id)
+  await assert.rejects(a.converse({type:'say',text:command},mind.version),/modelPrivate/)
+  assert.equal(body,'')
+  await assert.rejects(a.converse({type:'forget',id:job.id},mind.version-1),/stale/)
+  await a.converse({type:'forget',id:request.item.id},mind.version)
+  assert.equal(body,'')
   a.close()
   a=await open()
   const after=(await a.read()).mind
