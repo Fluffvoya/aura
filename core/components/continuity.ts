@@ -28,6 +28,34 @@ export function timeline(m:Mind,item:Memory) {
   const ids=new Set(item.updates)
   return ids.size?m.turns.filter(t=>ids.has(t.id)):[]
 }
+// Render from surviving evidence only. The date is the local day on which
+// the user reported the update, not an inferred date of the underlying event.
+export function localRecap(m:Mind,text:string) {
+  const match=text.trim().match(/^(?:请)?本地回顾[：:，, ]*(.*)$/s)
+  if (!match) return
+  const target=match[1].replace(/[。！!？? ]+$/,'').replace(/的进展$/,'').trim()
+  const key=target==='求职'?'找工作':target
+  const hits=m.memories.filter(item=>item.kind==='经历' && !privateMessage(item.value) &&
+    !!goal(item.value) && (goal(item.value)===key || item.value===target))
+  if (hits.length!==1) return {error:hits.length?'有多段同名经历，请用当时的原话区分。':'请指定一件记录过的事，例如“本地回顾找工作”。'}
+  const item=hits[0]
+  const start=m.turns.find(t=>t.id===item.id)
+  if (!start) return {error:'这段经历已不可用。'}
+  const updates=timeline(m,item).filter(t=>!t.local && !privateMessage(t.text))
+  const day=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'long',day:'numeric'})
+  const lines=[day.format(start.at)+' 提到“'+item.value+'”']
+  // Preserve the first milestone and latest developments in a long timeline.
+  const shown=updates.length>5?[updates[0],...updates.slice(-4)]:updates
+  for (const [i,t] of shown.entries()) {
+    if (i===1 && updates.length>shown.length) lines.push('中间还有 '+(updates.length-shown.length)+' 条进展')
+    const note=round.test(stripTime(t.text))?'（目标未确认）':''
+    lines.push(day.format(t.at)+' 说“'+t.text+'”'+note)
+  }
+  if (item.closed) lines.push('这件事已结束。')
+  else if (item.paused) lines.push('这件事暂时搁置。')
+  return {body:lines.join('\n')}
+}
+
 // Keep the latest update, plus one older detail if explicitly mentioned.
 export function detail(m:Mind,item:Memory,text:string) {
   const query=normalize(text)
