@@ -4,6 +4,7 @@ export type ModelSettings = {
   enabled:boolean
   history:boolean
   memory:boolean
+  contextual?:boolean
 }
 export type ModelInput = ModelSettings & {key?:string}
 export type ModelView = ModelSettings & {hasKey:boolean}

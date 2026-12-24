@@ -13,17 +13,13 @@ export function styleRequest(text:string):Style|undefined {
   if (/^(?:多问我一点|多问点|多问我几个问题|陪我一起分析|帮我梳理一下)$/.test(s)) return '探索'
 }
 export function invitationReply(text:string) {
-  if (/^(?:这件事)?(?:以后)?(?:别再问了?|不要再问了?|别再提了?)(?:这件事)?了?[。！! ]*$/.test(text)) return 'never'
+  if (/^(?:这件事)?(?:以后)?(?:别再问了?|不要再问了?|别再提了?|不要再提了?)(?:这件事)?了?[。！! ]*$/.test(text)) return 'never'
   if (/^(?:改天吧?|下次吧|先不聊了?|今天不想聊|现在不想聊)[。！! ]*$/.test(text)) return 'later'
 }
 export function privateMessage(text:string) {
   return refusal.test(text)||sensitive.test(text)
 }
-export function localConversation(text:string) {
-  return privateMessage(text)||!!invitationReply(text)||remember.test(text)||/^(请)?(忘记|忘掉|删除)/.test(text)||
-    !!styleRequest(text)||asksName.test(text)||asksPreference.test(text)||/记不记得|还记得|你记得/.test(text)
-}
-
+const upcoming=/^(?:我)?明天(?:上午|下午|晚上)?(?:我)?(?:要|有|有一场|要去|去)?(面试|考试|比赛|答辩)(?:[，,。].*)?$/
 export function personalFact(m:Mind,text:string):Pick<Memory,'value'|'kind'>|undefined {
   if (m.pausedMemory || privateMessage(text) || text.length>160 ||
     /[?？“”「」"\n]|假如|如果|要是|比如|据说|会不会|是不是|能不能|什么|怎么|为什么|谁|哪[个里]|[吗么呢][。！!]*$/.test(text)) return
@@ -37,6 +33,7 @@ export function personalFact(m:Mind,text:string):Pick<Memory,'value'|'kind'>|und
     return {kind:'称呼',value:'我叫'+name}
   if (/^(?:我(?:一直|最|很|特别|比较|更|真的|从小就|现在|现在不|不再|不)?(?:喜欢|爱吃|爱喝|偏好|讨厌|习惯)|我的爱好是).+/.test(value))
     return {kind:'偏好',value}
+  if (upcoming.test(value)) return {kind:'经历',value}
   if (explicit || /^(?:今天|昨天|上周|去年)?我(?:今天|昨天|上周|刚刚|刚|终于|已经|第一次|最近)?(?:毕业了|搬家了|入职了|考上了|拿到了|通过了|学会了|开始学|在学|在练习|养了|领养了|在准备|正在准备|完成了)/.test(value))
     return {kind:'经历',value}
 }

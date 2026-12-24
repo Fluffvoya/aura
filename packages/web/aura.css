@@ -36,7 +36,7 @@ section,fieldset,.shelf button {border:1px solid var(--line)}
 .space details {margin:12px 0}
 .space summary,.actions button,.space form button,.space section>button {color:var(--brand)}
 .space textarea {width:100%;padding:12px;border:0;border-radius:12px;color:var(--ink);background:var(--bg);font:inherit}
-.actions,.crumb,.crumb button,.compose-actions,.answer,.state {display:flex;align-items:center;gap:8px}
+.actions,.crumb,.crumb button,.compose-actions,.answer {display:flex;align-items:center;gap:8px}
 .actions {flex-wrap:wrap}
 .crumb {color:var(--muted);margin:0 0 12px}
 .crumb button {color:var(--brand);padding:0 6px}
@@ -47,14 +47,6 @@ section,fieldset,.shelf button {border:1px solid var(--line)}
 .shelf small {display:block;margin-top:5px}
 .blank {text-align:center;padding:60px 14px;margin-top:20px}
 .blank svg {height:42px;width:42px;color:var(--brand)}
-.state .presence {width:40%;max-width:220px}
-.state h2 {margin:0;font-size:1.6rem}
-.state p {margin:4px 0}
-.scale {display:flex;align-items:center;justify-content:space-between;gap:14px}
-.scale label {display:flex;align-items:center;gap:16px;flex:1;margin:5px 0;color:var(--ink)}
-.scale meter {flex:1;min-width:44px;width:70px;height:12px}
-meter::-webkit-meter-bar {background:#333751;border:0}
-meter::-webkit-meter-optimum-value {background:linear-gradient(90deg,#9082ef,#85dafa)}
 .conversation {flex:1;display:flex;flex-direction:column;min-height:0}
 .welcome {text-align:center;display:flex;flex:1;align-items:center;justify-content:center;flex-direction:column;padding-bottom:clamp(28px,6vh,68px)}
 .presence {display:block;width:min(400px,100%);overflow:visible}
@@ -74,8 +66,10 @@ meter::-webkit-meter-optimum-value {background:linear-gradient(90deg,#9082ef,#85
 .reply {white-space:pre-wrap;overflow-wrap:anywhere}
 .answer>div,.provider fieldset {min-width:0}
 .provider fieldset {padding:0;border:none}
-.provider button[aria-pressed=true] {background:#bda8ff24}
-.provider .actions {margin:8px 0}
+.provider small {display:block;overflow-wrap:anywhere;line-height:1.6}
+.provider .actions {margin:18px 0 0;gap:12px}
+.provider .actions button {flex:1;min-height:48px;border:1px solid var(--line)}
+.provider .actions .primary {color:white}
 .send {display:grid;place-items:center;min-height:48px;width:48px;padding:0;border-radius:50%;background:linear-gradient(145deg,#d6e8ff,#aca2ff);color:#232045}
 .send:hover {background:#ded7ff}
 .privacy {text-align:center;font-size:.76rem;margin:13px 0 0;color:#999eb9}

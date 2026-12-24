@@ -20,6 +20,7 @@ import './aura.css'
 
 const labels = { pending: '提醒待登记', accepted: '模拟提醒已登记', denied: '仅应用内可见', expired: '提醒时间已过', failed: '提醒登记失败', deferred: '等待空余名额', due: '提醒已到时' }
 const errors: Record<string, string> = {
+  password:'原口令错误或旧记录已损坏。',
   cancelled:'已停止生成，这一轮未保存。',
   nameExists:'已有一个称呼，请到记忆中修正或遗忘原来的称呼。',
   cycle:'任务之间存在循环依赖，请调整前置任务。',
@@ -30,14 +31,14 @@ const errors: Record<string, string> = {
   title: '请填写日程标题。', zone: '请检查设备时区。'
 }
 
-const primary = {chat:'对话', memory:'记忆', inner:'内在', toolbox:'工具'}
+const primary = {chat:'对话', memory:'记忆', toolbox:'工具'}
 const utilities = {today:'今天', assistant:'项目与资料', calendar:'日历', plan:'安排时间', reminders:'提醒', records:'操作记录', tools:'管理与备份'}
 const descriptions = {today:'待办、简报与今天的安排',assistant:'收件箱、任务、追踪与周报',calendar:'查看日程、查找空闲时间',plan:'用文字创建或调整日程',reminders:'提醒队列与模拟投递',records:'查看日程操作回执',tools:'日历集、文件交换与工具数据备份'}
 const routes = {...primary,...utilities}
 type Route = keyof typeof routes
 
-export function Aura({ profile, switchTo, bridge }: {
-  profile: Profile; switchTo: (p: Profile) => void; bridge: AuraBridge
+export function Aura({ profile, switchTo, bridge, legacy }: {
+  profile: Profile; switchTo: (p: Profile,password?:string) => Promise<void>; bridge: AuraBridge; legacy:('A'|'B')[]
 }) {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const [highlight, focus] = useState('')
@@ -60,9 +61,9 @@ export function Aura({ profile, switchTo, bridge }: {
   function stop() {
     generation.current?.abort()
   }
-  function go(to: Route) {
+  function go(to: Route, chatSettings=false) {
     stop()
-    configure(false)
+    configure(to==='chat' && chatSettings)
     notify('')
     warn('')
     focus('')
@@ -179,10 +180,26 @@ export function Aura({ profile, switchTo, bridge }: {
     channel.close()
     setData(await bridge.read())
   }
+  const pending=data?.mind.prompt
+  useEffect(()=>{
+    if (!pending || pending.text || pending.attempted || route!=='chat' || settings || busy || draft || !data?.model?.contextual) return
+    const controller=new AbortController()
+    const start=()=>{
+      if (document.hidden) return
+      document.removeEventListener('visibilitychange',start)
+      void bridge.followUp(data.mind.version,controller.signal).then(()=>{
+        if (!controller.signal.aborted) return refreshMind()
+      }).catch(()=>{/* An unsolicited greeting can be skipped. */})
+    }
+    document.addEventListener('visibilitychange',start)
+    start()
+    return ()=>{controller.abort();document.removeEventListener('visibilitychange',start)}
+  },[pending?.at,pending?.text,route,settings,busy,draft,data?.mind.version])
   function converse(action:MindAction,done?:()=>void) {
     if (!data) return
+    if (action.type==='say' && !data.model?.enabled) {configure(true);return}
     void perform(async()=>{
-      const remote=action.type==='say' && !action.local && data.model?.enabled && (!action.context||data.model.memory)
+      const remote=action.type==='say' && data.model?.enabled
       const controller=remote?new AbortController():null
       generation.current=controller
       if (controller) stream('')
@@ -192,6 +209,10 @@ export function Aura({ profile, switchTo, bridge }: {
         }:undefined)
         done?.()
         await refreshMind()
+      } catch (e) {
+        if (action.type!=='say' || (e instanceof Error && Object.hasOwn(errors,e.message))) throw e
+        const {modelFailure}=await import('../../core/runtime/model.ts')
+        warn(modelFailure(e))
       } finally {
         stream(undefined)
         generation.current=null
@@ -296,25 +317,40 @@ export function Aura({ profile, switchTo, bridge }: {
   const fields = preview
     ? preview.change.action === 'remove' ? preview.original : preview.change.draft
     : draft?.draft
-  const core=route==='chat'||route==='memory'||route==='inner'
+  const core=route==='chat'||route==='memory'
   const utility=Object.hasOwn(utilities,route)
+  const menuOpen=settings || route!=='chat'
   return <main className={draft||utility?'workspace':'home'}>
     <header><strong><Icon name="star"/>Aura</strong>
-      {!draft && (route!=='chat'||settings) && <nav aria-label="主导航">{(Object.keys(primary) as (keyof typeof primary)[]).map(key=>
+      {!draft && menuOpen && <nav aria-label="设置导航">{(Object.keys(primary) as (keyof typeof primary)[]).map(key=>
         <button key={key} aria-current={route===key || (key==='toolbox'&&utility)?'page':undefined}
-          onClick={()=>go(key)}><Icon name={key}/>{primary[key]}</button>)}</nav>}
-      {(route!=='chat'||settings) && <span>本地档案</span>}
-      <button aria-label="导航与档案设置" aria-expanded={settings} onClick={() => configure(!settings)} disabled={busy}>{route==='chat'&&!settings?'•••':profile}</button>
+          onClick={()=>{if (route!==key) go(key,key==='chat')}}><Icon name={key}/>{primary[key]}</button>)}</nav>}
+      {profile!=='local' && <span>旧版记录</span>}
+      {!draft && <button aria-label={menuOpen?'关闭设置':'导航与档案设置'} aria-expanded={menuOpen}
+        onClick={()=>menuOpen?go('chat'):configure(true)} disabled={busy}>{menuOpen?'×':'•••'}</button>}
     </header>
-    {settings && data && <div className="space">
+    {menuOpen && data && <div className="space" hidden={!settings || !!draft}>
+      <details open={!data.model?.enabled}><summary>模型服务</summary>
       <Suspense fallback={<p>正在打开模型设置…</p>}>
-        <ModelSettings key={data.mind.version} bridge={bridge} model={data.model} version={data.mind.version} refresh={refreshMind}/>
+        <ModelSettings bridge={bridge} model={data.model} version={data.mind.version} refresh={refreshMind}/>
       </Suspense>
+      </details>
+      {profile==='local' && !!legacy.length && <details><summary>打开旧版记录</summary>
+        <p>旧版记录独立保存。切到后台会重新锁定旧记录并返回当前对话。</p>
+        {legacy.map((id,index)=><form key={id} onSubmit={e=>{
+          e.preventDefault()
+          const password=String(new FormData(e.currentTarget).get('password'))
+          e.currentTarget.reset()
+          void perform(async()=>switchTo(id,password))
+        }}>
+          <label>{legacy.length>1?'旧记录 '+(index+1)+' 的口令':'原口令'}<input name="password" type="password" required autoComplete="current-password"/></label>
+          <button disabled={busy}>打开旧记录</button>
+        </form>)}
+      </details>}
+      {profile!=='local' && <button disabled={busy} onClick={()=>void perform(()=>switchTo('local'))}>锁定旧记录并返回</button>}
     </div>}
     {settings && <section>
-      <h2>档案与提醒</h2>
-      <button disabled={busy} onClick={() => switchTo(profile === 'A' ? 'B' : 'A')}>切换到档案 {profile === 'A' ? 'B' : 'A'}</button>
-      <button disabled={busy} onClick={() => switchTo(profile)}>锁定</button>
+      <h2>本地与提醒</h2>
       <label>模拟平台<select value={data?.platform ?? 'Android'} disabled={busy || !data}
         onChange={e => { const value = e.target.value === 'iOS' ? 'iOS' : 'Android'
           void perform(async () => { await bridge.platform(value); await refresh() }) }}>
@@ -322,13 +358,14 @@ export function Aura({ profile, switchTo, bridge }: {
       </select></label>
       <label><input type="checkbox" checked={!!data?.allowed} disabled={!data || busy}
         onChange={e => {const value = e.target.checked; void perform(async () => {await bridge.permission(value); await refresh()})}}/>允许模拟通知</label>
-      <p>已使用本地口令加密。模拟登记不会发送系统通知。</p>
+      <p>{profile==='local'?'使用此浏览器的人可以直接查看聊天记录。':'当前打开的是旧版加密记录。'}模拟登记不会发送系统通知。</p>
     </section>}
     {!draft && utility && data?.toolsPaused && <p>工具自动运行已暂停，可在工具页恢复。</p>}
     {!draft && utility && <div className="crumb">
       <button onClick={()=>go('toolbox')}><Icon name="back"/>工具</button> / {routes[route]}
     </div>}
-    {!draft && data && core && <div className="companion-page" hidden={settings}><Suspense fallback={<p>正在打开对话…</p>}><Companion model={data.model} partial={partial} stop={stop} m={data.mind} page={route} go={go} act={converse} busy={busy}/></Suspense></div>}
+    {core && error && <aside role="alert">{error}</aside>}
+    {data && <div className="companion-page" hidden={settings || !core || !!draft}><Suspense fallback={<p>正在打开对话…</p>}><Companion model={data.model} partial={partial} stop={stop} m={data.mind} page={route==='memory'?'memory':'chat'} go={go} act={converse} busy={busy}/></Suspense></div>}
     {!draft && route==='toolbox' && <div className="space">
       <h1>工具</h1><p>按需打开。这里的数据不会自动进入共同记忆。</p>
       {data && <label><input type="checkbox" checked={!data.toolsPaused} disabled={busy} onChange={e=>{
@@ -526,7 +563,7 @@ export function Aura({ profile, switchTo, bridge }: {
         <button className="primary" disabled={busy}>{removing?'确认取消':preview?'确认保存':'预览'}</button>
       </div>
     </form>}
-    {error && <aside role="alert">{error} <button disabled={busy} onClick={() => void perform(refresh)}>刷新议程</button></aside>}
-    {!core && <footer>本地档案 {profile} · {data ? '模拟通知' + (data.allowed ? '已开启' : '未开启') : '正在读取设置'}</footer>}
+    {!core && error && <aside role="alert">{error} <button disabled={busy} onClick={() => void perform(refresh)}>刷新议程</button></aside>}
+    {!core && <footer>本地档案 · {data ? '模拟通知' + (data.allowed ? '已开启' : '未开启') : '正在读取设置'}</footer>}
   </main>
 }
