@@ -59,7 +59,7 @@ const rules:Record<string,EventRule>={
   }
 }
 const entries=Object.entries(rules)
-// Generic "宠物" and mentions of multiple species do not identify one animal.
+// The generic term "pet" and mentions of multiple species do not identify one animal.
 export function petSpecies(text:string):string|undefined {
   const matches=new Set(text.match(/猫|狗|兔子|仓鼠/g))
   return matches.size===1?[...matches][0]:undefined
