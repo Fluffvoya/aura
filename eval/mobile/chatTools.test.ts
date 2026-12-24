@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {IDBFactory} from 'fake-indexeddb'
 import {connect} from '../../core/runtime/browser.ts'
 import {dueAlarms,dueTasks,localResults} from '../../core/components/chat.ts'
-import {parseTool} from '../../core/runtime/chatTools.ts'
+import {explicitReminder,parseTool} from '../../core/runtime/chatTools.ts'
 import {defaultCalendar} from '../../core/components/time.ts'
 
 const config={base:'https://model.example/v1',key:'secret',model:'demo',enabled:true,history:true,memory:true,contextual:true}
@@ -172,4 +172,42 @@ test('chat: reject unlisted functions, extra fields, invalid dates, elapsed alar
   assert.throws(()=>parse('agenda',{date:'2026-12-25',days:500}))
   s.calendars[0].readOnly=true
   assert.throws(()=>parse('schedule',args))
+})
+
+test('chat: relative reminders cross midnight and require confirmation before firing',async t=>{
+  const {b,say,advance}=await fixture()
+  const midnight=+new Date('2026-12-25T00:00')
+  advance(midnight-95000)
+  let content='好的'
+  t.mock.method(globalThis,'fetch',async()=>Response.json({choices:[{message:{content}}]}))
+  const turn=await say('请帮我十分钟后提醒我喝水')
+  assert.equal(turn.tool?.kind,'schedule')
+  const draft=turn.tool.draft
+  assert.equal(draft.start,midnight+9*60000)
+  assert.equal(draft.title,'喝水')
+  assert.equal((await b.read()).events.length,0)
+  content=JSON.stringify({tool:'schedule',args})
+  const shifted=await say('半小时后提醒我休息')
+  assert.equal(shifted.tool?.kind,'schedule')
+  assert.equal(shifted.tool.draft.start,midnight+29*60000)
+  const {operationId,previewId}=await b.prepare({action:'create',draft},turn.id)
+  await b.commit({operationId,previewId})
+  await b.reconcile()
+  advance(draft.start)
+  await b.reconcile()
+  assert.equal(dueAlarms(await b.read(),draft.start)[0]?.title,'喝水')
+  b.close()
+})
+
+test('chat: relative fallback accepts one clear delay and preserves spaces in titles',()=>{
+  const s={allowed:true,toolsPaused:false,calendars:[defaultCalendar()]}
+  for (const [delay,minutes] of [['45 分钟',45],['四十五分钟',45],['两小时',120]] as const) {
+    const draft=explicitReminder(delay+'后提醒我看 Team A',s,start)?.draft
+    assert.equal(draft?.start,start+minutes*60000)
+    assert.equal(draft.title,'看 Team A')
+  }
+  for (const text of ['取消十分钟后提醒我喝水','每隔十分钟后提醒我喝水','0分钟后提醒我喝水','十分钟后提醒我','十分钟后提醒我喝水，半小时后提醒我休息'])
+    assert.equal(explicitReminder(text,s,start),undefined)
+  s.calendars[0].readOnly=true
+  assert.equal(explicitReminder('十分钟后提醒我喝水',s,start),undefined)
 })
