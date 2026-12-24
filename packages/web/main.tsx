@@ -45,6 +45,7 @@ export function Aura({ profile, switchTo, bridge }: {
   const [plans,offer] = useState<Draft[]>([])
   const [windowHours,hours] = useState(['18:00','22:00'])
   const [lastPair,pair] = useState('')
+  const [clarify,choices]=useState<{title:string;select:()=>void}[]>([])
   const [matches,results] = useState<Entry[]>([])
   const [route, navigate] = useState<Route>('chat')
   useEffect(()=>{
@@ -65,6 +66,7 @@ export function Aura({ profile, switchTo, bridge }: {
     notify('')
     warn('')
     focus('')
+    choices([])
     navigate(to)
     if (to === 'today') select(addDays(new Date(),0))
     history.replaceState(null, '', '#' + to)
@@ -78,6 +80,7 @@ export function Aura({ profile, switchTo, bridge }: {
       () => { if (version === writes.current) mark('草稿未保存，请检查日程版本') })
   }
   const [data, setData] = useState<Snapshot>()
+  useEffect(()=>{choices([])},[data?.seq,data?.assistant.version])
   const [day, select] = useState(() => addDays(new Date(), 0))
   const [draft, edit] = useState<Editor>()
   const [preview, show] = useState<Preview>()
@@ -249,6 +252,11 @@ export function Aura({ profile, switchTo, bridge }: {
       update({action:'edit',id,revision,draft:clean(event),...(occurrence?{key:occurrence,scope:'one'}:{})})
     }
   }
+  function openMatch(event:Entry) {
+    begin(event)
+    if (text.trim().startsWith('取消') && !event.rule)
+      prepare({action:'remove',id:event.id,revision:event.revision})
+  }
   function move(e:Entry,start:number,end:number) {
     draftKey.current = crypto.randomUUID()
     update({action:'edit',id:e.id,revision:e.revision,draft:{...clean(e),start,end},
@@ -270,7 +278,12 @@ export function Aura({ profile, switchTo, bridge }: {
       channel.postMessage(receipt.seq)
       channel.close()
       if (change.action === 'create' && change.draft.rule?.frequency === 'dates') pair(receipt.id)
-      go('calendar')
+      if (route==='plan') {
+        say('')
+        results([])
+        choices([])
+        offer([])
+      } else go('calendar')
       reset()
       if (change.action !== 'remove') select(addDays(new Date(change.draft.start), 0))
       notify((change.action === 'remove' ? '已取消日程' : '已保存') + ' · 回执 #' + receipt.seq)
@@ -287,11 +300,11 @@ export function Aura({ profile, switchTo, bridge }: {
   const utility=Object.hasOwn(utilities,route)
   return <main className={draft||utility?'workspace':'home'}>
     <header><strong><Icon name="star"/>Aura</strong>
-      {!draft && <nav aria-label="主导航">{(Object.keys(primary) as (keyof typeof primary)[]).map(key=>
+      {!draft && (route!=='chat'||settings) && <nav aria-label="主导航">{(Object.keys(primary) as (keyof typeof primary)[]).map(key=>
         <button key={key} aria-current={route===key || (key==='toolbox'&&utility)?'page':undefined}
           onClick={()=>go(key)}><Icon name={key}/>{primary[key]}</button>)}</nav>}
-      <span>本地档案</span>
-      <button aria-label="档案与提醒设置" onClick={() => configure(!settings)} disabled={busy}>{profile}</button>
+      {(route!=='chat'||settings) && <span>本地档案</span>}
+      <button aria-label="导航与档案设置" aria-expanded={settings} onClick={() => configure(!settings)} disabled={busy}>{route==='chat'&&!settings?'•••':profile}</button>
     </header>
     {settings && data && <div className="space">
       <Suspense fallback={<p>正在打开模型设置…</p>}>
@@ -315,7 +328,7 @@ export function Aura({ profile, switchTo, bridge }: {
     {!draft && utility && <div className="crumb">
       <button onClick={()=>go('toolbox')}><Icon name="back"/>工具</button> / {routes[route]}
     </div>}
-    {!draft && !settings && data && core && <Suspense fallback={<p>正在打开对话…</p>}><Companion model={data.model} partial={partial} stop={stop} m={data.mind} page={route} go={go} act={converse} busy={busy}/></Suspense>}
+    {!draft && data && core && <div className="companion-page" hidden={settings}><Suspense fallback={<p>正在打开对话…</p>}><Companion model={data.model} partial={partial} stop={stop} m={data.mind} page={route} go={go} act={converse} busy={busy}/></Suspense></div>}
     {!draft && route==='toolbox' && <div className="space">
       <h1>工具</h1><p>按需打开。这里的数据不会自动进入共同记忆。</p>
       {data && <label><input type="checkbox" checked={!data.toolsPaused} disabled={busy} onChange={e=>{
@@ -358,35 +371,50 @@ export function Aura({ profile, switchTo, bridge }: {
     </Suspense>}
     {!draft && route === 'tools' && data && <Suspense fallback={<p>正在载入管理页…</p>}><Tools key={data.seq} data={data} bridge={bridge} manage={manage}/></Suspense>}
     {!draft && route === 'plan' && data && <section>
-      <h2>离线日历对话</h2>
-      <p>关联任务可说“把提交安排到9日下午，留一个小时”。默认使用截止月份，无截止时使用本月。</p>
+      <div className="row"><h2>安排时间</h2><button onClick={()=>go('calendar')}>查看日历</button></div>
       {data.history.filter(r=>data.events.some(e=>e.id===r.id && e.details?.task)).slice(0,3).map(r=>{
         const item = data.events.find(e=>e.id===r.id)!
         return <button key={r.operationId} onClick={()=>begin(item)}>回执 #{r.seq} · {item.title} · 当前 {local(item.start)}</button>
       })}
-      <p>试试“明天上午9点改报告一小时”“每周一09:00 例会 共4次”“查找 例会”“取消 例会”。</p>
+      <details><summary>可以怎么说？</summary>
+        <p>试试“明天上午9点改报告一小时”“每周一09:00 例会 共4次”“查找 例会”“取消 例会”。</p>
+        <p>关联任务可说“把提交安排到9日下午，留一个小时”。默认使用截止月份，无截止时使用本月。</p>
       <details><summary>下周找两个晚上练车，每次一小时，别连着</summary>
         <div className="pair">{windowHours.map((time,i) => <label key={i}>{i?'晚间结束':'晚间开始'}
           <input type="time" value={time} onChange={e => {hours(windowHours.map((v,k) => k===i?e.target.value:v));offer([])}}/></label>)}</div>
-        <button onClick={() => say('下周找两个晚上练车，每次一小时，别连着')}>填入示例</button>
+        <button onClick={() => {choices([]);results([]);offer([]);notify('');say('下周找两个晚上练车，每次一小时，别连着')}}>填入示例</button>
+        </details>
       </details>
       <form onSubmit={e => {
         e.preventDefault()
         warn('')
         offer([])
+        choices([])
+        results([])
+        notify('')
         const request = text.trim().match(/^把(.+?)安排到(?:(\d{1,2})月)?(\d{1,2})日下午[，,]?留一(?:个)?小时$/)
         if (request) {
           const tasks = data.assistant.tasks.filter(t=>!['完成','取消'].includes(t.status)&&t.title.includes(request[1]))
-          if (tasks.length!==1) return warn('请在项目与资料页选择唯一的待办任务。')
-          const task = tasks[0], now = Date.now()
-          const day = (task.due||dayKey(new Date())).slice(0,7)
-          const target = (request[2]?day.slice(0,5)+request[2].padStart(2,'0'):day)+'-'+request[3].padStart(2,'0')
-          const entries = blocks(data,task,now).items.filter(e=>e.end>now)
-          if (entries.length>1) return warn('有多个时间块，请在项目与资料页选择要改期的一项。')
-          const slot = afternoon(data,task,target,60,now,entries[0])
-          if (!slot || dayKey(new Date(slot.start))!==target) return warn('当天下午没有可用的一小时，请核对日期。')
-          if (entries[0]) move(entries[0],slot.start,slot.end)
-          else create(slot)
+          const schedule=(task:typeof tasks[number])=>{
+            const day=(task.due||dayKey(new Date())).slice(0,7)
+            const target=(request[2]?day.slice(0,5)+request[2].padStart(2,'0'):day)+'-'+request[3].padStart(2,'0')
+            const entries=blocks(data,task,Date.now()).items.filter(e=>e.end>Date.now())
+            const arrange=(entry?:Entry)=>{
+              choices([])
+              notify('')
+              const slot=afternoon(data,task,target,60,Date.now(),entry)
+              if (!slot || dayKey(new Date(slot.start))!==target) return warn('当天下午没有可用的一小时，请核对日期。')
+              if (entry) move(entry,slot.start,slot.end)
+              else create(slot)
+            }
+            if (entries.length<=1) return arrange(entries[0])
+            notify('你想挪动哪一次？')
+            choices(entries.map(entry=>({title:entry.title+' · '+local(entry.start).replace('T',' '),select:()=>arrange(entry)})))
+          }
+          if (!tasks.length) return warn('没找到这项待办，换个名称试试。')
+          if (tasks.length===1) return schedule(tasks[0])
+          notify('你说的是哪项待办？')
+          choices(tasks.map(t=>({title:[t.project,t.title,t.due].filter(Boolean).join(' · '),select:()=>schedule(t)})))
           return
         }
         const ask = text.match(/下周.*?两[个次]?晚上([^，,。]+)/)
@@ -407,8 +435,9 @@ export function Aura({ profile, switchTo, bridge }: {
         const query = text.trim().match(/^(查找|取消|改期|修改)\s*(.+)$/)
         if (query) {
           const list = data.events.filter(e => e.title.includes(query[2]))
+          if (list.length===1 && query[1]!=='查找') {openMatch(list[0]);return}
           results(list)
-          notify(list.length ? '选择对应日程，核对后再确认操作。' : '未找到匹配的日程。')
+          notify(!list.length?'没找到这项日程。':query[1]==='查找'?'找到 '+list.length+' 项日程。':'你指的是哪一项？')
           return
         }
         try {
@@ -418,13 +447,14 @@ export function Aura({ profile, switchTo, bridge }: {
         begin()
         warn('未识别完整时段，请手动补充后预览。')
       }}>
-        <label>告诉 Aura 你的安排<input required value={text} onChange={e => {say(e.target.value);results([]);offer([])}}/></label>
+        <label>告诉 Aura 你的安排<input placeholder="明天上午九点改报告一小时" required value={text} onChange={e => {say(e.target.value);results([]);offer([]);choices([]);notify('')}}/></label>
         <button className="primary">发送</button>
       </form>
+      {clarify.map((option,i)=><button className="entry" key={i} onClick={option.select}>{option.title}</button>)}
       {plans.map(d => <button className="entry" key={String(d.start)+d.rule?.include?.[0]} onClick={() => create(d)}>
         {d.title} · {local(d.start).replace('T',' ')} 和 {d.rule?.include?.[0]} 同一时刻，各一小时
       </button>)}
-      {matches.map(m => data.events.find(e => e.id===m.id)).map(e => e && <button className="entry" key={e.id} onClick={() => begin(e)}>{e.title} · {local(e.start)}</button>)}
+      {matches.map(m => data.events.find(e => e.id===m.id)).map(e => e && <button className="entry" key={e.id} onClick={() => openMatch(e)}>{e.title} · {local(e.start)}</button>)}
     </section>}
     {!draft && route === 'records' && <>
       <h1>操作记录</h1>

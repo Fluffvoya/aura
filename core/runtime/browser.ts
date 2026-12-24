@@ -6,7 +6,8 @@ import { library, pack, unpack, validateLibrary } from './backup.ts'
 import { applyAssistant, deadline, emptyAssistant, recordCheck, watchURL } from '../components/assistant.ts'
 import { generateBrief } from '../components/brief.ts'
 import { restoreAssistant, textHash } from './assistantBackup.ts'
-import { applyMind, freshMind, reflect } from '../components/mind.ts'
+import { localConversation } from '../components/conversation.ts'
+import { applyMind, appendTurn, respond, freshMind, reflect } from '../components/mind.ts'
 import type { ModelConfig } from './model.ts'
 import { unlock } from './vault.ts'
 import { reconcileNotifications, schedule } from './notifications.ts'
@@ -101,7 +102,7 @@ export async function connect(profile: Profile, password: string, setup = false,
     async converse(input,version,generation) {
       const action=structuredClone(input)
       const at=now()
-      if (action.type==='say' && typeof action.text==='string' && /^(请|帮我)?(记住|忘记|忘掉|删除)/.test(action.text.trim())) action.local=true
+      if (action.type==='say' && typeof action.text==='string' && localConversation(action.text.trim())) action.local=true
       if (action.type==='say' && !action.local) {
         const snapshot=await run('readonly',s=>{
           if (s.mind.version!==version) throw Error('stale')
@@ -109,8 +110,7 @@ export async function connect(profile: Profile, password: string, setup = false,
         })
         if (snapshot) {
           const {m,config}=snapshot
-          applyMind(m,action,at)
-          const turn=m.turns.pop()!
+          const turn=respond(m,action,at)
           const {complete,modelPrompt,modelFailure}=await import('./model.ts')
           const prompt=modelPrompt(m,turn,action.context,config,at)
           await withRequest(generation?.signal,async signal=>{
@@ -128,8 +128,7 @@ export async function connect(profile: Profile, password: string, setup = false,
             await run('readwrite',s=>{
               if (signal.aborted) throw Error('cancelled')
               if (s.mind.version!==version) throw Error('stale')
-              s.mind.turns.push(turn)
-              delete s.mind.prompt
+              appendTurn(s.mind,turn)
               s.mind.version++
             })
           })
