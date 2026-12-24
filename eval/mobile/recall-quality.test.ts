@@ -96,3 +96,16 @@ test('an expired goal is available for explicit recall but cannot absorb another
   assert.equal(m.memories.length,2)
   assert.equal(ask('终于收到面试通知了').source,next.id)
 })
+
+test('family role recall limits model evidence to the identified subject',()=>{
+  const m=fixture('我的姐姐叫小雨','我家的猫叫豆包','我爱喝奶茶','我姐姐喜欢喝咖啡','我姐姐不爱喝咖啡了','我的猫喜欢吃鱼')
+  const prompt=(text:string,settings=config)=>modelPrompt(m,prepareTurn(m,{type:'say',text},day),undefined,settings,day)
+  const question='你还记得我姐姐喜欢喝什么吗？'
+  const sent=JSON.stringify(prompt(question).messages)
+  assert.match(sent,/小雨.*不爱喝咖啡/)
+  assert.doesNotMatch(sent,/豆包|奶茶|吃鱼|姐姐喜欢喝咖啡/)
+  assert.doesNotMatch(JSON.stringify(prompt(question,{...config,memory:false}).messages),/小雨|咖啡|鱼|奶茶/)
+  appendTurn(m,prepareTurn(m,{type:'say',text:'我的姐姐叫小夏'},day))
+  assert.equal(prompt(question).source,undefined)
+  assert.doesNotMatch(JSON.stringify(prompt(question).messages),/小雨|小夏|咖啡/)
+})
