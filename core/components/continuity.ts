@@ -103,6 +103,25 @@ export function restorePause(m:Mind,item:Memory) {
   }
 }
 
+export function progressCorrection(m:Mind,text:string,now:number) {
+  const match=text.trim().match(/^(?:我)?刚才说错了[，,：:]\s*([\s\S]*)$/)
+  if (!match) return
+  const last=m.turns.at(-1)
+  const item=last && m.memories.find(x=>x.kind==='经历' && x.updates?.at(-1)===last.id)
+  if (!last || !item) return
+  const value=match[1].trim()
+  const error='无法确认这是同一件事的进展，原记录没有变化。'
+  if (now<last.at || now-last.at>20*60000 || last.local || last.tool || !value) return {error}
+  // Validate against the state before this update, so a mistaken completion
+  // can be undone and the mistaken text cannot justify its own replacement.
+  const prior={...item,updates:item.updates!.slice(0,-1),closed:false}
+  const before={...m,turns:m.turns.slice(0,-1),memories:m.memories.map(x=>x===item?prior:x)}
+  restorePause(before,prior)
+  const link=continuation(before,value,now)
+  if (!link || link.item!==prior || link.inferred) return {error}
+  return {last,item,value,closed:link.closed,paused:link.paused}
+}
+
 export function continuation(m:Mind,text:string,now:number,context?:string) {
   if (!canLearn(m,text)) return
   const value=text.replace(/[。！! ]+$/,'')

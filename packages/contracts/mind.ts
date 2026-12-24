@@ -9,7 +9,7 @@ export type Turn = {
   tool?:ChatTool; resolution?:'saved'|'cancelled'
   id:string; at:number; text:string; reply:string; tone:Tone
   local?:boolean; engine?:'model'|'fallback'; history?:string[]
-  greeting?:string; source?:string; reason:string; style:Style; explicit:boolean; volume?:Volume
+  originalText?:string; greeting?:string; source?:string; reason:string; style:Style; explicit:boolean; volume?:Volume
 }
 export type Memory = {
   id:string; at:number; value:string; revision:number
@@ -26,6 +26,7 @@ export type MindAction =
   | { type:'pauseMemory'; paused:boolean }
   | { type:'revisit'; id:string; enabled:boolean }
   | { type:'keep'|'forget'|'delete'|'pin'; id:string }
+  | { type:'correctProgress'; id:string; text:string }
   | { type:'correct'; id:string; value:string }
   | { type:'dismiss'; permanent:boolean }
   | { type:'cancelTool'; id:string }
