@@ -27,6 +27,12 @@ test('a forget request identifies one original source without applying the delet
   assert.deepEqual(m,before)
 })
 
+test('food requests preserve polarity and use the same topic as preference corrections',()=>{
+  const m=conversation('我现在不爱喝咖啡了')
+  assert.deepEqual(forgetRequest(m,'忘记我不喜欢喝咖啡'),{item:m.memories[0]})
+  assert.ok('error' in forgetRequest(m,'忘记我爱喝咖啡')!)
+})
+
 test('ordinary forgetfulness, questions and negation stay in conversation',()=>{
   const m=conversation('我喜欢咖啡')
   for (const text of ['我忘记带钥匙了','忘记带钥匙了','忘记了','别忘记我喜欢咖啡','我想忘掉过去',
