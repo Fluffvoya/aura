@@ -13,27 +13,23 @@ export function Icon({name}:{name:keyof typeof paths}) {
 
 export function Presence() {
   const id=useId().replace(/[^a-z0-9]/gi,'')
-  const stops=['#defaff','#8fceff','#a580ff']
   return <svg className="presence" viewBox="-180 -140 360 280" aria-hidden="true">
     <defs>
-      <radialGradient id={id+'h'}><stop stopColor={stops[1]} stopOpacity=".44"/><stop offset=".58" stopColor={stops[2]} stopOpacity=".22"/><stop offset="1" stopColor={stops[2]} stopOpacity="0"/></radialGradient>
-      <radialGradient id={id+'b'} cx=".36" cy=".31" r=".72"><stop stopColor="#fff"/><stop offset=".16" stopColor={stops[0]}/><stop offset=".54" stopColor={stops[1]}/><stop offset=".85" stopColor={stops[2]}/><stop offset="1" stopColor="#ffddf4"/></radialGradient>
-      <linearGradient id={id+'l'} x2=".7" y2="1"><stop stopColor="#fff"/><stop offset=".58" stopColor={stops[0]} stopOpacity=".12"/><stop offset="1" stopColor="#fff"/></linearGradient>
+      <linearGradient id={id+'sun'} x2="0" y2="1">
+        <stop stopColor="#ffcf89"/>
+        <stop offset="1" stopColor="#ed8052"/>
+      </linearGradient>
+      <clipPath id={id+'disc'}><circle r="84"/></clipPath>
     </defs>
-    <circle r="140" fill={'url(#'+id+'h)'}/>
-    {Array.from({length:58},(_,i)=>{
-      const r=85+(i*37%72), angle=i*2.4
-      return <circle key={i} cx={r*Math.cos(angle)} cy={r*.78*Math.sin(angle)} r={i%7===0?1.35:.65} fill={stops[0]} opacity={.22+i%6*.1}/>
-    })}
     <g className="breath">
-      <circle r="66" fill={'url(#'+id+'b)'}/>
-      {Array.from({length:24},(_,i)=><path key={i} transform={'rotate('+i*15+')'} fill="none"
-        d="M0-70 C44-78 76-34 72 0 S38 72 0 67 S-86 49-74 0 S-48-62 0-70Z"
-        stroke={'url(#'+id+'l)'} strokeWidth=".75" opacity=".52"/>)}
-      <path d="M-64 -16Q-40 -49 -6 -5T65 7Q40 77 -8 63T-64 -16" fill={'url(#'+id+'l)'} opacity=".36"/>
-      <path d="M-58 29 Q-26 51 7 4 T65 -10" stroke="white" opacity=".5" fill="none"/>
+      <circle r="95" fill="none" stroke="#edc4a4"/>
+      <g clipPath={'url(#'+id+'disc)'}>
+        <circle r="84" fill={'url(#'+id+'sun)'}/>
+        <path d="M-86 8Q-50-5 0 24T90 36V86H-86Z" fill="#ffe1b8"/>
+        <path d="M-86 59C-15 64 18 5 86 15V86H-86Z" fill="#cf623d"/>
+        <path d="M-86 39Q-40 33 4 58T86 78V86H-86Z" fill="#a84c31"/>
+      </g>
+      <path d="M73-88q1 14 14 15-13 1-14 15-1-14-14-15 13-1 14-15M-93 28q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9" fill="#bd5935"/>
     </g>
-    <ellipse rx="128" ry="38" transform="rotate(-18)" stroke={stops[0]} fill="none" opacity=".34" strokeWidth=".7"/>
-    <path d="M99 -63q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10M-104 38q1 6 6 7-5 1-6 7-1-6-6-7 5-1 6-7" fill="#fff"/>
   </svg>
 }
