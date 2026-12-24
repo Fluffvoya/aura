@@ -35,9 +35,20 @@ export function declinedTopic(text:string) {
   return /^(?:这个|这些|它|我)$/.test(topic)?'':topic
 }
 export function allowedTopic(text:string) {
+  if (/主动(?:提醒|提取|提交|提议|提供|提问)/.test(text)) return
   const topic=text.trim().match(/^(?:以后|今后|现在)(?:你)?可以(?:再)?主动(?:问起|提起|聊起|问|提|聊)([^，,。！!？?\n]{1,32}?)了[。！! ]*$/)?.[1]
   if (topic && !/^(这个|这些|它|我|所有|全部)$|[吗呢]/.test(topic))
     return topic.replace(/(?:这件事|这事|这个话题|的事)$/,'')
+}
+// Only a named instruction is self-contained. "This" still needs the
+// conversation or the visible greeting to identify its subject.
+export function topicCommand(text:string) {
+  const s=text.trim()
+  if (!s.includes('主动') || greetingRequest(s)) return
+  const allowed=allowedTopic(s)
+  if (allowed) return {topic:allowed,enabled:true}
+  const denied=invitationReply(s)==='never' && declinedTopic(s)
+  if (denied) return {topic:denied,enabled:false}
 }
 export function invitationReply(text:string) {
   if (/^(?:这件事|这事)?(?:以后)?(?:别|不要)再(?:问|提)了?[。！! ]*$/.test(text) ||
