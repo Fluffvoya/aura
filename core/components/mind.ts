@@ -4,7 +4,7 @@ import { mention, canGreet, greetingTime, greetingReceipt, quietRequest, quietDe
 
 import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
-import {continuation,detail,restorePause,samePet,eventWindow,progressCorrection} from './continuity.ts'
+import {continuation,eventOccurrence,detail,restorePause,samePet,eventWindow,progressCorrection} from './continuity.ts'
 const hour=3600000
 export const freshMind=():Mind=>({
   version:0,turns:[],memories:[],style:'倾听',quietUntil:0,lastPrompt:0
@@ -123,6 +123,11 @@ function retrieve(m:Mind,text:string,now:number) {
   // A reference to another person or a hypothetical situation is not a
   // request to disclose the user's timeline, even when words overlap.
   if (/^(?:听说|据说|如果|假如|要是|比如|假设)|^(?:最近|今天|昨天)?(?:我(?:的)?|一位|一个)?(?:朋友|同事|同学|室友|别人|他|她|小伙伴|姐姐|哥哥|爸爸|妈妈)/.test(text)) return null
+  const explicit=text.match(/^(?:你)?(?:还)?记得我?(.+?)(?:的进展|的事)?(?:吗|么)?[？?。]*$/)
+  if (explicit) {
+    const occurrence=eventOccurrence(m,explicit[1])
+    if (occurrence!==undefined) return occurrence
+  }
   const recall=/记得|之前|上次|当时/.test(text)
   const ask=preferenceQuestion(text)
   const topics=ask?[]:lifeCues(text)
