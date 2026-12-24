@@ -45,6 +45,7 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
           </article>
         })}
         {prompt && <article className="answer"><Icon name="star"/><div className="reply">{prompt}</div></article>}
+        {summary && <article className="answer" role="status"><Icon name="star"/><div className="reply">{summary}</div></article>}
         {partial!==undefined && <article>
           <div className="mine">{input}</div>
           <div className="answer"><Icon name="star"/><div className="reply">{partial||'…'}</div></div>
@@ -97,7 +98,6 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
             e.currentTarget.form?.requestSubmit()
           }
         }}/>
-        {summary && <article className="answer" role="status"><Icon name="star"/><div className="reply">{summary}</div></article>}
         {partial!==undefined?<button type="button" onClick={stop}>停止生成</button>:
         <button type="submit" className="send" aria-label="发送" disabled={!input.trim()||busy}><Icon name="send"/></button>}</div>
     </form>
