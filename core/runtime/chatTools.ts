@@ -1,8 +1,7 @@
 import type {ChatTool} from '../../packages/contracts/mind.ts'
 import type {Snapshot} from '../../packages/contracts/calendar.ts'
 import {checkDraft,validDate} from '../components/calendar.ts'
-import {propose} from '../components/dialogue.ts'
-import {deviceZone,instant,wall,plus,dateOf} from '../components/time.ts'
+import {deviceZone,instant,wall,plus,dateOf,weekday} from '../components/time.ts'
 
 type Access=Pick<Snapshot,'desktop'|'toolsPaused'|'allowed'|'calendars'>
 const writable=(s:Access)=>s.calendars.find(c=>!c.archived&&!c.readOnly&&c.id==='main') ??
@@ -41,35 +40,81 @@ export function chatTools(s:Access) {
   ]
 }
 
-function cnNumber(value:string) {
+function amount(value:string) {
+  if (value==='零') return 0
+  if (/^\d+$/.test(value)) return Number(value)
   const digits='零一二三四五六七八九'
-  const [a,b]=value.replace('两','二').split('十')
-  return String(b===undefined?digits.indexOf(a):(a?digits.indexOf(a):1)*10+digits.indexOf(b))
+  const n=value.replace('两','二')
+  if (/^零?[一二三四五六七八九]$/.test(n)) return digits.indexOf(n.at(-1)!)
+  const tens=n.match(/^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/)
+  if (!tens) return NaN
+  return (tens[1]?digits.indexOf(tens[1]):1)*10+digits.indexOf(tens[2])
+}
+
+function delayMinutes(value:string) {
+  const delay=value.replace(/\s+/g,'')
+  if (delay==='半小时'||delay==='半个小时') return 30
+  const minutes=delay.match(/^(.{1,4})分钟$/)
+  if (minutes) return amount(minutes[1])
+  const hours=delay.match(/^(.{1,3}?)个?(?:半小时|小时半|小时(?:(.{1,3})分钟)?)$/)
+  if (!hours) return
+  const h=amount(hours[1]),m=hours[2]?amount(hours[2]):delay.includes('半')?30:0
+  if (h>0 && h<=99 && m<60) return h*60+m
+}
+
+function reminderClock(text:string,now:number) {
+  const match=text.match(/^(今天|明天|后天|下周[一二三四五六日天])\s*(早上|上午|下午|晚上)?\s*([零一二两三四五六七八九十\d]{1,3})\s*(?:点(?:半|([零一二两三四五六七八九十\d]{1,3})分)?|[:：](\d{2}))/)
+  if (!match) return
+  const [prefix,day,period,h,m,mm]=match
+  const today=dateOf(now)
+  const offset=day.startsWith('下周')?8-weekday(today)+'一二三四五六日'.indexOf(day[2].replace('天','日')):
+    ['今天','明天','后天'].indexOf(day)
+  let hour=amount(h)
+  const minute=amount(m??mm??(prefix.endsWith('半')?'30':'0'))
+  if (!(hour<=23 && minute<=59) || period && (hour<1||hour>12||period==='晚上'&&hour===12)) return
+  if ((period==='下午'||period==='晚上') && hour<12) hour+=12
+  const pad=(n:number)=>String(n).padStart(2,'0')
+  return {start:plus(today,offset)+'T'+pad(hour)+':'+pad(minute),rest:text.slice(prefix.length).trim()}
+}
+
+function ambiguous(body:string) {
+  return /提醒|分钟|小时|[零一二两三四五六七八九十\d]点|\d[:：]|明天|后天|今天|周[一二三四五六日天]/.test(body)
 }
 
 // Only recover an unambiguous one-off reminder when a gateway silently ignores tools.
 export function explicitReminder(text:string,s:Access,now:number):Extract<ChatTool,{kind:'schedule'}>|undefined {
   const calendar=writable(s)
   if (!calendar||/不要|不用|取消|别|每|提前|推迟|更改|修改|改到/.test(text)) return
-  const normalized=text.replace(/([一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])(?=\s*(?:分钟|小时))/g,cnNumber)
-  const relative=normalized.trim().match(/^(?:Aura[，,！!]?\s*)?(?:请)?(?:帮我|给我)?\s*(\d{1,4}\s*分钟|(?:\d{1,2}|半)\s*小时)以?后[，,\s]*提醒我[，,\s]*([^，,。！？?]+)[。！!]?$/i)
+  const relative=text.trim().match(/^(?:Aura[，,！!]?\s*)?(?:请)?(?:帮我|给我)?\s*(.{1,20}?)以?后[，,\s]*提醒我[，,\s]*([^，,。！？?]+)[。！!]?$/i)
   if (relative) {
     const [,delay,body]=relative
-    const minutes=delay.startsWith('半')?30:parseInt(delay,10)*(delay.endsWith('小时')?60:1)
-    if (!minutes||/提醒|分钟|小时|[零一二两三四五六七八九十\d]点|\d[:：]|明天|后天|今天/.test(body)) return
+    const minutes=delayMinutes(delay)
+    if (!minutes||ambiguous(body)) return
     // Calendar cards show whole minutes. Never round a short delay down into the past.
     const start=(Math.ceil(now/60000)+minutes)*60000
     const draft={title:body.trim(),start,end:start+3600000,zone:deviceZone(),reminder:0,details:{calendar:calendar.id}}
     try { checkDraft(draft) } catch { return }
     return {kind:'schedule',draft}
   }
-  const compact=text.replace(/\s+/g,'').replace(/([一二两]?十[一二三四五六七八九]?|[一二两三四五六七八九])(?=点)/g,cnNumber)
-  const m=compact.match(/^(?:Aura[，,！!]?|请|你可以|能不能|帮我|给我|安排一下|安排|设置|提醒我)*((?:今天|明天|后天)(?:早上|上午|下午|晚上)?\d{1,2}(?:点半?|[:：]\d{2}))(?:的提醒吗?[？?，,。]+\1|[，,]?提醒我|[，,])(?:我有一个|我有一节|我有|我要|去)?([^，,。！？?]+)[。！]?$/i)
-  if (!m||!text.includes('提醒')||/点|提醒|[0-9][:：]|分钟|小时/.test(m[2])) return
+  if (!text.includes('提醒')) return
+  const request=text.trim().replace(/^(?:(?:Aura[，,！!]?|请|你可以|能不能|帮我|给我|安排一下|安排|设置|提醒我)\s*)+/i,'')
+  const clock=reminderClock(request,now)
+  if (!clock) return
+  const repeat=clock.rest.match(/^的提醒吗?[？?，,。]+\s*/)
+  let body:string
+  if (repeat) {
+    const second=reminderClock(clock.rest.slice(repeat[0].length),now)
+    if (!second || second.start!==clock.start) return
+    body=second.rest
+  } else {
+    const separator=clock.rest.match(/^(?:[，,]?\s*提醒我[，,]?|[，,])\s*/)
+    if (!separator) return
+    body=clock.rest.slice(separator[0].length)
+  }
+  const title=body.replace(/^(?:我有一个|我有一节|我有|我要|去)/,'').replace(/[。！!]$/,'').trim()
+  if (ambiguous(title)||/[，,。！？?!]/.test(title)) return
   try {
-    const d=propose(m[1]+' '+m[2]+' 提前0分钟提醒',now)
-    if (!d) return
-    const tool=parseTool('schedule',JSON.stringify({title:d.title,start:wall(d.start,d.zone).slice(0,16),reminder:0}),s,now)
+    const tool=parseTool('schedule',JSON.stringify({title,start:clock.start,reminder:0}),s,now)
     if (tool.kind==='schedule') return tool
   } catch { return }
 }

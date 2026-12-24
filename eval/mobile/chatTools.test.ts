@@ -211,3 +211,44 @@ test('chat: relative fallback accepts one clear delay and preserves spaces in ti
   s.calendars[0].readOnly=true
   assert.equal(explicitReminder('十分钟后提醒我喝水',s,start),undefined)
 })
+
+test('chat: compound delays use elapsed minutes and reject conflicting units',()=>{
+  const s={allowed:true,toolsPaused:false,calendars:[defaultCalendar()]}
+  for (const [delay,minutes] of [['一个半小时',90],['两小时半',150],['1 小时 20 分钟',80],['两个小时零五分钟',125],['半个小时',30]] as const) {
+    const draft=explicitReminder(delay+'后提醒我看 Team A',s,start+1)?.draft
+    assert.equal(draft?.start,start+(minutes+1)*60000,delay)
+    assert.equal(draft.title,'看 Team A')
+  }
+  for (const delay of ['一小时六十分钟','一个半小时半','两小时半分钟','零个半小时','100小时','一小时和两小时'])
+    assert.equal(explicitReminder(delay+'后提醒我喝水',s,start),undefined,delay)
+})
+
+test('chat: next week follows local Monday across the year boundary',()=>{
+  const s={allowed:true,toolsPaused:false,calendars:[defaultCalendar()]}
+  const sunday=+new Date('2026-12-27T22:00')
+  for (const [clock,expected] of [
+    ['下周一上午九点十五分','2026-12-28T09:15'],['下周天晚上七点半','2027-01-03T19:30'],
+    ['下周日 09：05','2027-01-03T09:05'],['明天下午两点零五分','2026-12-28T14:05'],
+    ['后天零点','2026-12-29T00:00'],['今天23点59分','2026-12-27T23:59']
+  ]) {
+    const draft=explicitReminder(clock+'提醒我看 Team A',s,sunday)?.draft
+    assert.equal(draft?.start,+new Date(expected),clock)
+    assert.equal(draft.title,'看 Team A')
+    assert.equal(draft.reminder,0)
+  }
+  for (const request of ['今天九点提醒我开会','明天九点六十分提醒我开会','下周一24:00提醒我开会',
+    '取消下周一九点提醒我开会','明天九点的提醒吗，明天十点我有课','下周一九点提醒我开会和下周二交报告'])
+    assert.equal(explicitReminder(request,s,sunday),undefined,request)
+})
+
+test('chat: an incorrect model date cannot shift a next-week reminder or save it',async t=>{
+  const {b,say}=await fixture()
+  const content=JSON.stringify({tool:'schedule',args})
+  t.mock.method(globalThis,'fetch',async()=>Response.json({choices:[{message:{content}}]}))
+  const {tool}=await say('下周一上午九点十五分提醒我参加 Team A 例会')
+  assert.equal(tool?.kind,'schedule')
+  assert.equal(tool.draft.start,+new Date('2026-12-28T09:15'))
+  assert.equal(tool.draft.title,'参加 Team A 例会')
+  assert.equal((await b.read()).events.length,0)
+  b.close()
+})
