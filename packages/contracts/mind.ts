@@ -14,10 +14,11 @@ export type Memory = {
 export type Mind = {
   version:number; turns:Turn[]; memories:Memory[]
   style:Style; initiative:boolean; quietUntil:number; lastPrompt:number
-  associations?:boolean; prompt?:{source:string; at:number}
+  pausedMemory?:boolean; associations?:boolean; prompt?:{source:string; at:number}
 }
 export type MindAction =
   | { type:'say'; text:string; tone?:Tone; context?:string; volume?:Volume; local?:boolean }
+  | { type:'pauseMemory'; paused:boolean }
   | { type:'associations'; enabled:boolean }
   | { type:'feedback'; id:string; value:Feedback|null }
   | { type:'resetFeedback' }
