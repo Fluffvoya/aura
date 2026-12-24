@@ -21,6 +21,11 @@ export function declinedTopic(text:string) {
   const topic=match[1].replace(/(?:这件事|这事|这个话题|的事)$/,'').trim()
   return /^(?:这个|这些|它|我)$/.test(topic)?'':topic
 }
+export function allowedTopic(text:string) {
+  const topic=text.trim().match(/^(?:以后|今后|现在)(?:你)?可以(?:再)?主动(?:问起|提起|聊起|问|提|聊)([^，,。！!？?\n]{1,32}?)了[。！! ]*$/)?.[1]
+  if (topic && !/^(这个|这些|它|我|所有|全部)$|[吗呢]/.test(topic))
+    return topic.replace(/(?:这件事|这事|这个话题|的事)$/,'')
+}
 export function invitationReply(text:string) {
   if (/^(?:这件事|这事)?(?:以后)?(?:别|不要)再(?:问|提)了?[。！! ]*$/.test(text) ||
       /(?:再|主动)(?:问|提|聊)/.test(text) && !/(?:提醒|提取|提交|提议|提供|提问)/.test(text) && declinedTopic(text)!==undefined) return 'never'
