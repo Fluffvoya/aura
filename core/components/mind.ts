@@ -111,6 +111,7 @@ function respond(m:Mind,action:Extract<MindAction,{type:'say'}>,now:number):Turn
   const previous=m.turns.at(-1)
   const recent=previous && now>=previous.at && now-previous.at<20*60000
   const turn:Turn={id:crypto.randomUUID(),text,tone,at:now,style,explicit:!!action.tone,reply:'',reason:''}
+  if (action.local) turn.local=true
   const recall=/记得|记不记得|我的名字|我叫(什么|啥)|我是谁|我喜欢什么/.test(text)
   const context=action.context && m.memories.find(x=>x.id===action.context)
   if (action.context && !context) throw Error('stale')
@@ -196,7 +197,11 @@ function respond(m:Mind,action:Extract<MindAction,{type:'say'}>,now:number):Turn
 
 function unlink(m:Mind,id:string) {
   if (m.prompt?.source===id) delete m.prompt
-  for (const t of m.turns) if (t.source===id) {
+  const invalid=new Set([id])
+  for (const t of m.turns) if (t.source===id || t.history?.some(h=>invalid.has(h))) {
+    invalid.add(t.id)
+    delete t.history
+    delete t.engine
     delete t.source
     t.reply='这条回应的依据已移除。'
     t.reason='已失效'
