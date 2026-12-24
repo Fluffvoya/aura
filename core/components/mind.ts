@@ -59,15 +59,27 @@ const groups=[
   ['旅行','旅游','出游'],['烹饪','做饭','下厨'],['音乐','听歌','听曲'],
   ['绘画','画画','作画'],['睡觉','睡眠','入睡'],['加班','延时工作']
 ]
+// Only interchangeable terms can supersede a preference. Related activities
+// such as morning and evening runs remain separate facts.
+function topicKey(text:string) {
+  return text.replace(/(?:遛弯|漫步)$/,'散步').replace(/^单车$/,'自行车')
+    .replace(/影片$/,'电影').replace(/看书$/,'阅读').replace(/下厨$/,'做饭')
+}
+function preferenceKey(value:string) {
+  const topic=preferenceTopic(value)
+  return topic && topicKey(topic)
+}
 export const associationLimit=128
+function topicGroups(text:string) {
+  return /不想/.test(text)?[]:groups.filter(group=>group.some(word=>text.includes(word)))
+}
 function associate(m:Mind,text:string) {
-  if (/不想/.test(text)) return
-  const cues=groups.filter(group=>group.some(word=>text.includes(word)))
+  const cues=topicGroups(text)
   if (!cues.length) return
   let result
   for (const item of m.memories.slice(0,associationLimit)) {
     const group=cues.find(g=>g.some(word=>item.value.includes(word)))
-    if (!group) continue
+    if (!group || item.kind==='关系' || item.kind==='称呼' || privateMessage(item.value)) continue
     if (result) return // Two plausible sources: abstain.
     result={item,reason:'近义线索「'+group.find(w=>text.includes(w))+'」与「'+group.find(w=>item.value.includes(w))+'」'}
   }
@@ -89,17 +101,24 @@ function retrieve(m:Mind,text:string,now:number) {
   })
   if (active.length) return active.length===1?active[0]:null
   const query=words(text)
+  const cues=topicGroups(text)
+  const related=cues.length===1?cues[0]:undefined
   const name=asksName.test(text)
   const preference=asksPreference.test(text)
   const specific=!preference && text.match(/^(?:你还记得)?我(?:现在)?(?:还|不再|不)?喜欢(.+?)吗[？?。]*$/)?.[1]
   const general=/^(你)?(都)?(还)?记得(我|什么|哪些|我说过什么)?[吗呢呀？?。 ]*$/.test(text)
   let best:Memory|undefined, high=0, tied=false
-  for (const item of m.memories) {
+  for (const [index,item] of m.memories.entries()) {
     if (preference && /不喜欢|不再喜欢|讨厌|不(?:再)?(?:爱吃|爱喝|偏好|习惯)/.test(item.value)) continue
     const tags=words(item.value)
     let score=0
     for (const tag of query) if (tags.has(tag)) score++
-    if (specific) score=item.kind==='偏好' && preferenceTopic(item.value)===specific?4:0
+    // Break a context tie (e.g. two rainy-day activities) only when both
+    // the context and a related activity occur in the same source.
+    if (score && related && index<associationLimit && !general &&
+        (item.kind==='偏好' || item.kind==='经历') && !privateMessage(item.value) &&
+        related.some(word=>item.value.includes(word) && !text.includes(word))) score+=0.5
+    if (specific) score=item.kind==='偏好' && preferenceKey(item.value)===topicKey(specific)?4:0
     else if (name || preference) score=item.kind===(name?'称呼':'偏好')?4:0
     if (!score && !general) continue
     if (general || name || preference)
@@ -109,11 +128,11 @@ function retrieve(m:Mind,text:string,now:number) {
   }
   // A tied topic is not a miss: don't fall back to a looser synonym or greeting.
   if (tied && !general && !name && !preference) return null
-  if (!best && /记得|之前|上次|当时/.test(text)) {
+  if (!best && !specific && /记得|之前|上次|当时/.test(text)) {
     const hits=m.memories.filter(item=>item.updates && detail(m,item,text))
     if (hits.length) return hits.length===1?hits[0]:null
   }
-  return best
+  return best??(specific?null:undefined)
 }
 
 export function prepareTurn(m:Mind,action:Extract<MindAction,{type:'say'}>,now:number):Turn {
@@ -140,7 +159,11 @@ export function prepareTurn(m:Mind,action:Extract<MindAction,{type:'say'}>,now:n
     if (fact?.kind==='称呼' || fact?.kind==='偏好') return turn
     if (fact?.kind==='关系' || fact && goal(fact.value)) return turn
     const link=continuation(m,text,now)
-    if (link) { turn.source=link.item.id; return turn }
+    if (link) {
+      turn.source=link.item.id
+      if (link.inferred) turn.reason='省略目标的进展'
+      return turn
+    }
     if (recent && previous.source && !previous.local && !previous.tool &&
         /^(?:后来呢|然后呢|还有呢|你怎么看|那我该怎么办|那件事呢|接着说|继续说)[呀啊呢吧。！？!? ]*$/.test(text) &&
         m.memories.some(x=>x.id===previous.source && !x.declined)) {
@@ -201,7 +224,8 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
         recent?last.source??last.id:undefined
       if (topic) {
         const synonyms=groups.find(g=>g.includes(topic))??[topic]
-        for (const x of m.memories) if (synonyms.some(word=>x.value.includes(word))) x.declined=true
+        for (const x of m.memories) if (synonyms.some(word=>x.value.includes(word)) ||
+          x.kind==='偏好' && preferenceKey(x.value)===topicKey(topic)) x.declined=true
       } else {
         const item=m.memories.find(x=>x.id===source)
         if (item) item.declined=true
@@ -219,9 +243,9 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
     return person && prior && person.person===prior.person && person.role===prior.role
   })
   if (!link && fact && !duplicate) {
-    const topic=fact.kind==='偏好' && preferenceTopic(fact.value)
+    const topic=fact.kind==='偏好' && preferenceKey(fact.value)
     const replaced=m.memories.filter(x=>fact.kind==='称呼'?x.kind==='称呼':
-      topic && x.kind==='偏好' && preferenceTopic(x.value)===topic)
+      topic && x.kind==='偏好' && preferenceKey(x.value)===topic)
     for (const prior of replaced) {
       unlink(m,prior.id)
       const old=m.turns.find(t=>t.id===prior.id)

@@ -54,7 +54,7 @@ export function mention(text:string,person:{person:string;role:string}) {
 }
 export function goal(value:string) {
   return value.match(upcoming)?.[1] ??
-    value.match(/^我(?:最近|目前|今年)?(?:正在准备|在准备|准备|正在备战|在备战|在复习|的目标是)(考研|高考|期末考试|考试|面试|答辩|比赛|驾考|雅思|托福|马拉松)(?:[，,。].*)?$/)?.[1]
+    value.match(/^(?:我(?:最近|目前|今年)?|(?:最近|目前|今年)我?)(?:正在准备|在准备|准备|正在备战|在备战|在复习|的目标是)(考研|高考|期末考试|考试|面试|答辩|比赛|驾考|雅思|托福|马拉松)(?:[，,。].*)?$/)?.[1]
 }
 const preferencePattern=/^我(?:一直|最|很|特别|比较|更|真的|从小就|现在|最近)?(不再喜欢|不喜欢|喜欢|讨厌)(.+?)(?:了)?$/
 export function canLearn(m:Mind,text:string) {
