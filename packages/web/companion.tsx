@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import type { ModelView } from '../contracts/model.ts'
 import type { Mind, MindAction } from '../contracts/mind.ts'
 import { Icon, Presence } from './presence.tsx'
+import { ToolCard } from './chatTools.tsx'
+import type { Snapshot } from '../contracts/calendar.ts'
 import { local } from './util.ts'
 
 type Page='chat'|'memory'
 type Act=(action:MindAction,done?:()=>void)=>void
 const stamp=(t:number)=>local(t).replace('T',' ')
-export function Companion({m,page,act,go,busy,model,partial,stop}:{model?:ModelView;partial?:string;stop:()=>void;m:Mind;page:Page;act:Act;go:(p:Page)=>void;busy:boolean}) {
+export function Companion({data,save,notices,m,page,act,go,busy,model,partial,stop}:{data:Snapshot;save:(turn:Mind['turns'][number])=>void;notices:React.ReactNode;model?:ModelView;partial?:string;stop:()=>void;m:Mind;page:Page;act:Act;go:(p:Page)=>void;busy:boolean}) {
   const [input,type]=useState('')
   const [query,search]=useState('')
   const [context,focus]=useState('')
@@ -19,7 +21,7 @@ export function Companion({m,page,act,go,busy,model,partial,stop}:{model?:ModelV
   const prompt=m.prompt?.text
   useEffect(()=>{
     if (log.current) log.current.scrollTop=log.current.scrollHeight
-  },[last?.id,page,partial])
+  },[last?.id,last?.resolution,page,partial])
   function talk(id:string) {
     focus(id)
     go('chat')
@@ -82,7 +84,10 @@ export function Companion({m,page,act,go,busy,model,partial,stop}:{model?:ModelV
             <div className="mine">{t.text}</div>
 
             {t.reason==='已失效'?<small>原回复的依据已移除</small>:
-              <div className="answer"><Icon name="star"/><div className="reply">{t.reply}</div></div>}
+              <div className="answer"><Icon name="star"/><div className="reply">
+                {t.resolution?null:t.reply}
+                {t.tool && <ToolCard turn={t} data={data} busy={busy} save={()=>save(t)} cancel={()=>act({type:'cancelTool',id:t.id})}/>}
+              </div></div>}
           </article>
         })}
         {partial!==undefined && <article>
@@ -91,6 +96,7 @@ export function Companion({m,page,act,go,busy,model,partial,stop}:{model?:ModelV
         </article>}
       </div>
     </>}
+    {notices}
     {prompt && !busy && !source && new Date().getHours()>=9 && new Date().getHours()<21 &&
       <div className="answer invitation"><Icon name="star"/><div>{prompt}</div></div>}
     <form className="composer" onSubmit={e=>{

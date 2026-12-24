@@ -53,6 +53,10 @@ section,fieldset,.shelf button {border:1px solid var(--line)}
 .model-line {display:flex;align-items:center;gap:8px;margin:0 4px 8px}
 .model-line label,.model-line button {flex:none;margin:0;font-size:.85rem;color:var(--brand)}
 .engine {display:block;color:var(--muted);margin:6px 8px 8px;font-size:.82rem}
+.chat-tool {display:grid;gap:6px;margin:10px 0;padding:12px 16px;border-radius:16px;background:var(--paper);line-height:1.5;overflow-wrap:anywhere;max-height: min(36dvh,330px);overflow:auto}
+.chat-tool strong {color:var(--brand)}
+.chat-tool small {color:var(--muted)}
+.conversation>.chat-tool {flex:none;margin:6px 0 12px}
 .reply {white-space:pre-wrap;overflow-wrap:anywhere}
 .answer>div,.provider fieldset {min-width:0}
 .provider fieldset {padding:0;border:none}
