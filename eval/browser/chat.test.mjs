@@ -193,3 +193,16 @@ test('identical event introductions can be reviewed and removed individually off
   assert.doesNotMatch(await page.getByRole('log').innerText(),/五家公司/)
   assert.equal(calls.length,messages.length)
 })
+
+test('topic opt-out and opt-in work without a model or network',async t=>{
+  const {page,input,send,calls}=await openChat(t)
+  await page.context().setOffline(true)
+  await send('以后别主动聊摄影了')
+  await page.getByText(/以后不会主动聊这个话题/).waitFor()
+  await page.reload()
+  await input.waitFor()
+  await send('以后可以主动聊拍照了')
+  await page.getByText(/已解除这条话题限制/).waitFor()
+  assert.equal(await page.getByRole('log').locator('article').count(),2)
+  assert.equal(calls.length,0)
+})
