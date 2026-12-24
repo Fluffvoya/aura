@@ -1,7 +1,7 @@
 import type { ModelInput, ModelView, Generation } from './model.ts'
 import type { Mind, MindAction } from './mind.ts'
 import type { Assistant, Action, Evidence } from './assistant.ts'
-export type Profile = 'A' | 'B'
+export type Profile = 'local' | 'A' | 'B'
 export type Rule = {
   frequency: 'daily' | 'workday' | 'weekly' | 'monthly' | 'yearly' | 'dates' | 'lunar'
   interval?: number
@@ -111,6 +111,7 @@ export type Snapshot = Library & {
 export interface AuraBridge {
   pauseTools(paused:boolean):Promise<void>
   configureModel(input:ModelInput|null,version:number):Promise<void>
+  followUp(version:number,signal:AbortSignal):Promise<void>
   testModel(input:ModelInput,version:number,signal:AbortSignal):Promise<void>
   converse(action:MindAction,version:number,generation?:Generation):Promise<void>
   assist(action:Action,version:number):Promise<void>

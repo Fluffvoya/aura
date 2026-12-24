@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { IDBFactory } from 'fake-indexeddb'
 import { connect } from '../../core/runtime/browser.ts'
-import { initialized } from '../../core/runtime/vault.ts'
+import { initialized, legacyProfiles } from '../../core/runtime/vault.ts'
 import { capacities, reconcileNotifications } from '../../core/runtime/notifications.ts'
 import type { Delivery, Editor, Platform } from '../../packages/contracts/calendar.ts'
 
@@ -31,6 +31,25 @@ function raw(write?: unknown) {
 }
 
 test.beforeEach(() => { globalThis.indexedDB = new IDBFactory() })
+
+test('single local session opens without secrets and leaves locked legacy records separate',async t=>{
+  t.mock.method(globalThis,'fetch',async()=>Response.json({choices:[{message:{content:'模型回复'}}]}))
+  const [a,b]=await Promise.all([connect('local',undefined),connect('local',undefined)])
+  assert.deepEqual(await legacyProfiles(),[])
+  await a.configureModel({base:'http://localhost/v1',model:'test',history:false,memory:false,enabled:true},0)
+  await a.converse({type:'say',text:'我喜欢散步'},1)
+  assert.equal((await b.read()).mind.memories[0].value,'我喜欢散步')
+  a.close()
+  b.close()
+  const old=await connect('B',password,true)
+  assert.equal((await old.read()).mind.turns.length,0)
+  old.close()
+  assert.deepEqual(await legacyProfiles(),['B'])
+  await assert.rejects(connect('B',undefined),/password/)
+  const again=await connect('local',undefined)
+  assert.equal((await again.read()).mind.turns.length,1)
+  again.close()
+})
 
 test('migrate v1 in place, reject wrong passwords and corrupted records without resetting', async () => {
   await raw({ seq: 1, events: [{ ...change.draft, id: 'old', revision: 1 }], receipts: {},

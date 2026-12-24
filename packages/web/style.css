@@ -52,9 +52,9 @@ aside { background:light-dark(#ffebd2,#55381a);padding:16px;border-radius:14px }
 footer { margin:22px auto;text-align:center }
 [role=status] { color:var(--brand) }
 
-nav,.profiles { display:flex; background:var(--paper); padding:5px; border-radius:18px; margin:16px 0 }
-nav button,.profiles button { flex:1; padding:0 4px; color:var(--muted) }
-nav [aria-current],.profiles [aria-pressed=true] { background:var(--bg); color:var(--brand); font-weight:600 }
+nav { display:flex; background:var(--paper); padding:5px; border-radius:18px; margin:16px 0 }
+nav button { flex:1; padding:0 4px; color:var(--muted) }
+nav [aria-current] { background:var(--bg); color:var(--brand); font-weight:600 }
 .gate { max-width:510px }
 .gate form .primary { width:100%;margin:12px 0 }
 .gate section { margin-top:8vh }

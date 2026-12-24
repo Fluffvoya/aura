@@ -9,22 +9,20 @@ export type Turn = {
 }
 export type Memory = {
   id:string; at:number; value:string; revision:number
-  kind:'偏好'|'称呼'|'经历'; pinned:boolean; revisit:boolean; asked?:number
+  kind:'偏好'|'称呼'|'经历'; pinned:boolean; declined?:boolean; asked?:number
 }
 export type Mind = {
   version:number; turns:Turn[]; memories:Memory[]
-  style:Style; initiative:boolean; quietUntil:number; lastPrompt:number
-  pausedMemory?:boolean; associations?:boolean; prompt?:{source:string; at:number}
+  style:Style; quietUntil:number; lastPrompt:number
+  pausedMemory?:boolean; prompt?:{source:string; at:number; attempted?:boolean; text?:string}
 }
 export type MindAction =
   | { type:'say'; text:string; tone?:Tone; context?:string; volume?:Volume; local?:boolean }
   | { type:'pauseMemory'; paused:boolean }
-  | { type:'associations'; enabled:boolean }
   | { type:'feedback'; id:string; value:Feedback|null }
   | { type:'resetFeedback' }
-  | { type:'keep'|'forget'|'delete'|'pin'|'revisit'; id:string }
+  | { type:'keep'|'forget'|'delete'|'pin'; id:string }
   | { type:'correct'; id:string; value:string }
   | { type:'style'; style:Style }
-  | { type:'initiative'; enabled:boolean }
   | { type:'dismiss'; permanent:boolean }
   | { type:'clear' }

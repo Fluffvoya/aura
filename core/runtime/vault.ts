@@ -1,8 +1,9 @@
 import type { Profile } from '../../packages/contracts/calendar.ts'
 
 type Envelope = {
-  format: 1
-  salt: Uint8Array<ArrayBuffer>
+  format: 1 | 2
+  salt?: Uint8Array<ArrayBuffer>
+  deviceKey?: CryptoKey
   iv: Uint8Array<ArrayBuffer>
   ciphertext: ArrayBuffer
   version: number
@@ -59,25 +60,44 @@ export async function initialized(profile: Profile) {
   finally { db.close() }
 }
 
-export async function unlock<T>(profile: Profile, password: string, initial: () => T, setup: boolean) {
-  if (typeof password !== 'string' || password.length < 8) throw Error('password')
+export async function legacyProfiles() {
+  const existing=await indexedDB.databases?.()
+  const found:('A'|'B')[]=[]
+  for (const id of ['A','B'] as const) {
+    if (existing && !existing.some(db=>db.name==='aura-simulation-'+id)) continue
+    if (await initialized(id)) found.push(id)
+  }
+  return found
+}
+
+export async function unlock<T>(profile: Profile, password: string | undefined, initial: () => T, setup: boolean):Promise<{close():void;run<R>(mode:'readonly'|'readwrite',work:(state:T)=>R):Promise<R>}> {
+  const local=profile==='local'
+  if (!local && (typeof password !== 'string' || password.length < 8)) throw Error('password')
   const db = await open(profile)
   const signal = new AbortController()
   const read = () => transaction(db, 'readonly', (_, value) => value, signal.signal)
   try {
     const old = await read()
-    if (!!old?.format === setup) throw Error('changed')
-    if (old?.format && old.format !== 1) throw Error('format')
-    const salt = old?.salt ?? random(16)
-    const material = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey'])
-    const key = await crypto.subtle.deriveKey(
-      { name: 'PBKDF2', salt, hash: 'SHA-256', iterations: 600000 }, material,
-      { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+    const format=local?2:1
+    if (local) setup=old===undefined
+    else if (!!old?.format === setup) throw Error('changed')
+    if (!setup && old?.format!==format) throw Error('format')
+    let key:CryptoKey
+    let salt:Uint8Array<ArrayBuffer>|undefined
+    if (local) {
+      key=setup ? await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']) : old.deviceKey
+    } else {
+      salt=old?.salt ?? random(16)
+      const material=await crypto.subtle.importKey('raw',encoder.encode(password),'PBKDF2',false,['deriveKey'])
+      key=await crypto.subtle.deriveKey(
+        {name:'PBKDF2',salt:salt!,hash:'SHA-256',iterations:600000},material,
+        {name:'AES-GCM',length:256},false,['encrypt','decrypt'])
+    }
     const params = (iv: Envelope['iv'], version: number) => ({
-      name: 'AES-GCM', iv, additionalData: encoder.encode('aura:1:' + profile + ':' + version)
+      name: 'AES-GCM', iv, additionalData: encoder.encode('aura:' + format + ':' + profile + ':' + version)
     })
     async function decrypt(value: Envelope): Promise<T> {
-      if (value.format !== 1) throw Error('format')
+      if (value.format !== format) throw Error('format')
       const bytes = await crypto.subtle.decrypt(params(value.iv, value.version), key, value.ciphertext)
       return JSON.parse(new TextDecoder().decode(bytes))
     }
@@ -88,7 +108,7 @@ export async function unlock<T>(profile: Profile, password: string, initial: () 
       const version = previous + 1
       const iv = random(12)
       const ciphertext = await crypto.subtle.encrypt(params(iv, version), key, encoder.encode(JSON.stringify(value)))
-      const next: Envelope = { format: 1, salt, iv, version, ciphertext }
+      const next: Envelope = { format, ...(local?{deviceKey:key}:{salt}), iv, version, ciphertext }
       return transaction(db, 'readwrite', (store, current) => {
         if ((current?.version ?? 0) !== previous) return false
         store.put(next, 'state')
@@ -97,7 +117,11 @@ export async function unlock<T>(profile: Profile, password: string, initial: () 
     }
     if (setup) {
       if (old && (!Array.isArray(old.events) || !old.receipts || !old.deliveries)) throw Error('format')
-      if (!await replace(old ?? initial(), 0)) throw Error('changed')
+      if (!await replace(old ?? initial(), 0)) {
+        if (!local) throw Error('changed')
+        db.close()
+        return unlock<T>(profile,undefined,initial,false)
+      }
     } else {
       try { await decrypt(old) } catch { throw Error('password') }
     }
