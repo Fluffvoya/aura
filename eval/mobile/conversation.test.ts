@@ -613,3 +613,23 @@ test('only explicit named topic instructions can be applied as local boundaries'
   assert.equal(m.quietUntil,start+2*day)
   assert.ok(m.memories[0].declined)
 })
+
+test('background reconciliation never reserves a greeting or changes the chat version',async t=>{
+  globalThis.indexedDB=new IDBFactory()
+  let now=start
+  const a=await connect('local',undefined,false,()=>now)
+  t.after(()=>a.close())
+  t.mock.method(globalThis,'fetch',async()=>Response.json({choices:[{message:{content:'收到'}}]}))
+  await a.configureModel({base:'http://localhost/v1',model:'test',history:true,memory:true,contextual:true,enabled:true},0)
+  await a.converse({type:'say',text:'明天有面试'},1)
+  const before=(await a.read()).mind
+  now+=day
+  await a.reconcile({allowGreeting:false})
+  assert.deepEqual((await a.read()).mind,before)
+  now+=day
+  await a.reconcile({allowGreeting:true})
+  const after=(await a.read()).mind
+  assert.equal(after.prompt?.source,before.memories[0].id)
+  assert.equal(after.lastPrompt,now)
+  assert.equal(after.memories[0].asked,now)
+})

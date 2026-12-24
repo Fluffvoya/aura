@@ -451,12 +451,16 @@ export function migrateInitiative(m:Mind) {
   delete legacy.initiative
 }
 
+export function restedSinceChat(m:Mind,now:number) {
+  return now-(m.turns.at(-1)?.at??0)>=4*hour
+}
+
 export function reflect(m:Mind,now:number) {
   if (m.prompt && now-m.prompt.at>=24*hour) {
     delete m.prompt
     m.version++
   }
-  if (now-m.lastPrompt<24*hour || now-(m.turns.at(-1)?.at??0)<4*hour || m.prompt || !greetingTime(m,now)) return
+  if (now-m.lastPrompt<24*hour || !restedSinceChat(m,now) || m.prompt || !greetingTime(m,now)) return
   const item=m.memories.filter(x=>!x.declined && !x.closed && !x.paused && x.kind!=='称呼' && x.kind!=='关系' && !privateMessage(x.value) &&
     (x.greetedThrough===undefined || x.at>x.greetedThrough) &&
     (!goal(x.value) || now-x.at<14*24*hour) &&

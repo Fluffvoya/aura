@@ -508,9 +508,9 @@ export async function connect(profile: Profile, password: string | undefined, se
         for (const d of Object.values(s.deliveries)) { d.state = 'pending'; delete d.token }
       })
     },
-    reconcile: () => run('readwrite', s => {
+    reconcile: ({allowGreeting}={allowGreeting:true}) => run('readwrite', s => {
       const at=now()
-      if (s.provider?.enabled && s.provider.contextual && s.provider.memory) reflect(s.mind,at)
+      if (allowGreeting && s.provider?.enabled && s.provider.contextual && s.provider.memory) reflect(s.mind,at)
       if (s.toolsPaused) return
       schedule(s,at)
       reconcileNotifications(s,at)

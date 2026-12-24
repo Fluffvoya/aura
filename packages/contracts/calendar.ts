@@ -133,7 +133,7 @@ export interface AuraBridge {
   prepare(change: Change,turnId?:string): Promise<Preview>
   commit(input: Confirmation, draftKey?: string): Promise<Receipt>
   receipt(operationId: string): Promise<Receipt | undefined>
-  reconcile(): Promise<void>
+  reconcile(options?:{allowGreeting:boolean}): Promise<void>
   permission(allowed: boolean): Promise<void>
   close(): void
 }
