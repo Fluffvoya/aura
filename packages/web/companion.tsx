@@ -2,16 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import type { Mind, MindAction } from '../contracts/mind.ts'
 import { Icon, Presence } from './presence.tsx'
 import { canGreet } from '../../core/components/conversation.ts'
-import { progressCorrection } from '../../core/components/continuity.ts'
+import { localRecap, progressCorrection } from '../../core/components/continuity.ts'
 import { forgetRequest } from '../../core/components/forget.ts'
 import { ToolCard } from './chatTools.tsx'
 import type { Snapshot } from '../contracts/calendar.ts'
 type Act=(action:MindAction,done?:()=>void)=>void
 export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:{data:Snapshot;save:(turn:Mind['turns'][number])=>void;notices:React.ReactNode;onComposing:(active:boolean)=>void;partial?:string;stop:()=>void;act:Act;busy:boolean}) {
   const {mind:m,model}=data
+  const [recap,showRecap]=useState<{body:string;version:number}>()
+  const summary=recap?.version===m.version?recap.body:undefined
   const [notice,setNotice]=useState('')
   const [input,setInput]=useState('')
   function update(value:string) {
+    showRecap(undefined)
     setNotice('')
     setInput(value)
     onComposing(!!value.trim())
@@ -22,9 +25,9 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
   const prompt=canGreet(m,Date.now())?m.prompt?.text:undefined
   useEffect(()=>{
     if (log.current) log.current.scrollTop=log.current.scrollHeight
-  },[last?.id,last?.resolution,partial,prompt])
+  },[last?.id,last?.resolution,partial,prompt,summary])
   return <div className="conversation">
-    {!last && partial===undefined?<div className="welcome"><Presence/>
+    {!last && !summary && partial===undefined?<div className="welcome"><Presence/>
       <h1>Aura</h1>
     </div>:
       <div className="stream" ref={log} role="log" aria-label="对话记录">
@@ -51,6 +54,13 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
     <form className="composer" onSubmit={e=>{
       e.preventDefault()
       if (!input.trim()||busy) return
+      const report=localRecap(m,input)
+      if (report) {
+        if (report.body===undefined) return setNotice(report.error)
+        update('')
+        showRecap({body:report.body,version:m.version})
+        return
+      }
       const change=progressCorrection(m,input,Date.now())
       if (change) {
         if (!change.last) return setNotice(change.error)
@@ -83,6 +93,7 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
             e.currentTarget.form?.requestSubmit()
           }
         }}/>
+        {summary && <article className="answer" role="status"><Icon name="star"/><div className="reply">{summary}</div></article>}
         {partial!==undefined?<button type="button" onClick={stop}>停止生成</button>:
         <button type="submit" className="send" aria-label="发送" disabled={!input.trim()||busy}><Icon name="send"/></button>}</div>
     </form>
