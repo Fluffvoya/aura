@@ -60,9 +60,24 @@ export async function connect(profile: Profile, password: string | undefined, se
     if (closed) throw Error('denied')
     return result
   }
-  let pending: (Preview & { seq: number; policy: number }) | undefined
+  let pending: (Preview & { seq: number; policy: number; turnId?:string }) | undefined
 
   return {
+    desktopNotifications(enabled) {
+      return run('readwrite',s=>{
+        if (typeof enabled!=='boolean') throw Error('invalid')
+        s.desktop=enabled
+      })
+    },
+    claimAlarm(id,at) {
+      return run('readwrite',s=>{
+        const d=s.deliveries[id]
+        if (!s.desktop||!s.allowed||s.toolsPaused||!d||d.notified||d.muted||d.state!=='due'||
+            d.at!==at||at>now()||now()-at>60000) return false
+        d.notified=true
+        return true
+      })
+    },
     async pauseTools(paused) {
       if (typeof paused!=='boolean') throw Error('invalid')
       await run('readwrite',s=>{
@@ -129,20 +144,48 @@ export async function connect(profile: Profile, password: string | undefined, se
       const action=structuredClone(input)
       const at=now()
       if (action.type==='say') {
-        const {m,config}=await run('readonly',s=>{
+        const {m,config,access}=await run('readonly',s=>{
           if (s.mind.version!==version) throw Error('stale')
           if (!s.provider?.enabled) throw Error('modelMissing')
           if (action.local || (!s.provider.contextual && privateMessage(action.text))) throw Error('modelPrivate')
           if (action.context && !s.provider.memory) throw Error('modelScope')
-          return {m:s.mind,config:s.provider}
+          return {m:s.mind,config:s.provider,access:{desktop:!!s.desktop && typeof Notification!=='undefined' && Notification.permission==='granted',toolsPaused:s.toolsPaused,calendars:s.calendars,allowed:s.allowed}}
         })
         const turn=prepareTurn(m,action,at)
-        const {complete,modelPrompt}=await import('./model.ts')
-        const prompt=modelPrompt(m,turn,action.context,config,at)
+        const [{complete,modelPrompt},{capabilities,chatTools,explicitReminder,parseTool}]=await Promise.all([
+          import('./model.ts'),import('./chatTools.ts')
+        ])
+        const prompt=modelPrompt(m,turn,action.context,config,at,capabilities(access,at,!!config.contextual&&config.memory))
         if (action.context && !prompt.source) throw Error('modelPrivate')
         await withRequest(generation?.signal,async signal=>{
           try {
-            turn.reply=await complete(config,prompt.messages,signal,generation?.progress)
+            const local=explicitReminder(turn.text,access,at)
+            const planning=/日程|提醒|待办|任务|安排|会议|闹钟/.test(turn.text)
+            const text=await complete(config,prompt.messages,signal,planning?undefined:generation?.progress,chatTools(access))
+            turn.reply=text
+            const raw=text.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'')
+            if (raw.startsWith('{') && /"tool"\s*:/.test(raw)) {
+              try {
+                const call=JSON.parse(raw)
+                if (Object.keys(call).some(k=>k!=='tool'&&k!=='args')) throw Error('invalid')
+                const tool=parseTool(call.tool,JSON.stringify(call.args),access,at)
+                if (local && tool.kind==='schedule' && (tool.draft.start!==local.draft.start || tool.draft.reminder!==0)) {
+                  turn.tool=local
+                  turn.reply='我按原话中的时间生成了准点提醒草稿，请核对后再保存。'
+                } else {
+                  turn.tool=tool
+                  turn.reply=tool.kind==='agenda'?'这是本机日历里的安排。':tool.kind==='tasks'?'这是本机的未完成任务。':
+                    tool.kind==='task'?'请核对这项待办，确认后我再保存。':'请核对时间和提醒，确认后我再保存到日历。'
+                }
+              } catch {
+                turn.reply='这次没能生成有效的操作，未保存。请核对事项、日期和时间，提醒时间需要在未来。'
+              }
+            } else if (local) {
+              turn.tool=local
+              turn.reply='请核对这份本地提醒草稿，确认后我再保存到日历。'
+            } else if (/已(经)?(帮你|为你)?(设好|设置|安排好|保存|添加|创建|记下)|到时(候)?我会提醒/.test(text)&&planning) {
+              turn.reply='这次没有保存任何内容。请补充具体事项和时间，或在工具页手动添加。'
+            }
           } catch (error) {
             if (signal.aborted) throw Error('cancelled')
             throw error
@@ -337,8 +380,8 @@ export async function connect(profile: Profile, password: string | undefined, se
       })
       if (restored?.assistant) for (const controller of checking.values()) controller.abort()
     },
-    read: () => run('readonly', ({ toolsPaused, mind, provider, assistant, seq, events, deliveries, allowed, platform, receipts, recovery,calendars,trash,filters,previous }) =>
-      ({ toolsPaused, mind, model:provider && {base:provider.base,model:provider.model,enabled:provider.enabled,history:provider.history,memory:provider.memory,contextual:provider.contextual,hasKey:!!provider.key}, assistant, seq, events, deliveries, allowed,calendars,trash,filters,undo:!!previous, platform: platform ?? 'Android', recovery,
+    read: () => run('readonly', ({ desktop, toolsPaused, mind, provider, assistant, seq, events, deliveries, allowed, platform, receipts, recovery,calendars,trash,filters,previous }) =>
+      ({ desktop, toolsPaused, mind, model:provider && {base:provider.base,model:provider.model,enabled:provider.enabled,history:provider.history,memory:provider.memory,contextual:provider.contextual,hasKey:!!provider.key}, assistant, seq, events, deliveries, allowed,calendars,trash,filters,undo:!!previous, platform: platform ?? 'Android', recovery,
         history: Object.values(receipts).sort((a,b) => b.seq - a.seq) })),
     saveDraft(input: Recovery) {
       if (closed) return Promise.reject(Error('denied'))
@@ -383,7 +426,16 @@ export async function connect(profile: Profile, password: string | undefined, se
         return expand([e],start-DAY,start+DAY).find(item => item.start === start) ?? (!e.rule ? e : undefined)
       })
     },
-    prepare(input) {
+    confirmTask(turnId,version) {
+      return run('readwrite',s=>{
+        const t=s.mind.turns.find(x=>x.id===turnId)
+        if (!t || t.tool?.kind!=='task'||t.resolution||version!==s.mind.version) throw Error('stale')
+        applyAssistant(s.assistant,{type:'task',task:t.tool.task},now(),'')
+        t.resolution='saved'
+        s.mind.version++
+      })
+    },
+    prepare(input,turnId) {
       const change = structuredClone(input)
       return run('readonly', state => {
         const conflicts = validate(change, state.events,state.calendars)
@@ -394,7 +446,7 @@ export async function connect(profile: Profile, password: string | undefined, se
           change, original, conflicts, expires: now() + 300_000,
           operationId: crypto.randomUUID(), previewId: crypto.randomUUID()
         }
-        pending = { ...structuredClone(preview), seq: state.seq, policy: state.policy }
+        pending = { ...structuredClone(preview), seq: state.seq, policy: state.policy, turnId }
         return preview
       })
     },
@@ -412,6 +464,14 @@ export async function connect(profile: Profile, password: string | undefined, se
         if (!pending || pending.previewId !== previewId || pending.operationId !== operationId ||
             pending.seq !== s.seq || pending.policy !== s.policy || pending.expires <= now()) throw Error('stale')
         const { change } = pending
+        if (pending.turnId) {
+          const t=s.mind.turns.find(x=>x.id===pending!.turnId)
+          if (!t || t.tool?.kind!=='schedule'||t.resolution||change.action!=='create'||
+              JSON.stringify(t.tool.draft)!==JSON.stringify(change.draft)) throw Error('stale')
+          if (change.draft.start-(change.draft.reminder??0)*60000<=now()) throw Error('pastAlarm')
+          t.resolution='saved'
+          s.mind.version++
+        }
         validate(change, s.events,s.calendars)
         s.previous = library(s)
         const {id,revision} = applyChange(s,change)

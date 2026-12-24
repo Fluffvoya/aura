@@ -88,6 +88,7 @@ export type Delivery = {
   token?: string
   eventId?: string
   start?: number
+  notified?:boolean
   muted?: boolean
   at: number | null
   state: 'pending' | 'accepted' | 'denied' | 'expired' | 'failed' | 'deferred' | 'due'
@@ -96,6 +97,7 @@ export type Platform = 'Android' | 'iOS'
 export type Editor = Exclude<Change, {action: 'remove'}>
 export type Recovery = { key: string; change: Editor }
 export type Snapshot = Library & {
+  desktop?:boolean
   toolsPaused:boolean
   mind: Mind
   model?: ModelView
@@ -109,6 +111,8 @@ export type Snapshot = Library & {
   recovery?: Recovery
 }
 export interface AuraBridge {
+  desktopNotifications(enabled:boolean):Promise<void>
+  claimAlarm(id:string,at:number):Promise<boolean>
   pauseTools(paused:boolean):Promise<void>
   configureModel(input:ModelInput|null,version:number):Promise<void>
   followUp(version:number,signal:AbortSignal):Promise<void>
@@ -125,7 +129,8 @@ export interface AuraBridge {
   platform(value: Platform): Promise<void>
   resolveNotification(token: string): Promise<Entry | undefined>
   read(): Promise<Snapshot>
-  prepare(change: Change): Promise<Preview>
+  confirmTask(turnId:string,version:number):Promise<void>
+  prepare(change: Change,turnId?:string): Promise<Preview>
   commit(input: Confirmation, draftKey?: string): Promise<Receipt>
   receipt(operationId: string): Promise<Receipt | undefined>
   reconcile(): Promise<void>

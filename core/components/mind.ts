@@ -120,7 +120,7 @@ export function prepareTurn(m:Mind,action:Extract<MindAction,{type:'say'}>,now:n
     if (!['轻','中','响'].includes(action.volume)) throw Error('invalid')
     turn.volume=action.volume
   }
-  // Collect possible evidence only. The model supplies all dialogue text.
+  // Collect possible evidence only. The runtime handles replies and local tool cards.
   if (context) turn.source=context.id
   else if (!turn.local && !invitationReply(text) && !styleRequest(text) &&
     !/别提|不要提|不想聊|别联想|不要联想|^(不是|不对|猜错了|忘记|忘掉|删除)/.test(text)) {
@@ -145,6 +145,7 @@ function unlink(m:Mind,id:string) {
     delete t.history
     delete t.engine
     delete t.source
+    delete t.tool
     t.reply=''
     t.reason='已失效'
     delete t.feedback
@@ -242,6 +243,12 @@ export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) 
       if (a.permanent && mem) mem.declined=true
       delete m.prompt
       m.quietUntil=now+24*hour
+      break
+    }
+    case 'cancelTool': {
+      const t=m.turns.find(t=>t.id===a.id)
+      if (!t?.tool || t.resolution) throw Error('stale')
+      t.resolution='cancelled'
       break
     }
     case 'clear': Object.assign(m,freshMind(),{version:m.version}); delete m.prompt; break
