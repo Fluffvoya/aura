@@ -44,6 +44,31 @@ export function invitationReply(text:string) {
       /(?:再|主动)(?:问|提|聊)/.test(text) && !/(?:提醒|提取|提交|提议|提供|提问)/.test(text) && declinedTopic(text)!==undefined) return 'never'
   if (/^(?:改天吧?|下次吧|先不聊了?|今天不想聊|现在不想聊|我?(?:现在|这会儿)?(?:正?在忙|有点忙|想静静|想安静一下)|先别打扰我|晚点再聊|等会儿再聊)(?:了|呢|吧)?[。！! ]*$/.test(text)) return 'later'
 }
+// Temporary pauses end on the device's local calendar. Persist the instant
+// chosen at request time so that a later time-zone change cannot extend it.
+export function quietRequest(text:string,now:number) {
+  const s=text.trim().replace(/[。！! ]+$/,'').replace(/^(?:请你?|麻烦你)/,'')
+  if (/^(?:取消|结束)(?:这次|临时)免打扰$/.test(s)) return 0
+  const match=s.match(/^(今天|今晚|这周|本周|这两天)[，, ]*(?:请你?)?(?:都|先)?(?:不要|别)(?:再)?(?:打扰我|主动(?:找我聊天|跟我聊天|聊天|打招呼|问候我|找我))了?$/)
+  if (!match) return
+  const until=new Date(now)
+  const days=match[1]==='这两天'?2:match[1].endsWith('周')?8-(until.getDay()||7):1
+  until.setDate(until.getDate()+days)
+  until.setHours(0,0,0,0)
+  return until.getTime()
+}
+export function greetingCommand(text:string) {
+  return !!greetingRequest(text) || quietRequest(text,Date.now())!==undefined
+}
+export function quietDeadline(m:Mind) {
+  let latest=0
+  for (let i=m.turns.length-1;i>=0;i--) {
+    const end=m.turns[i].quietEnd
+    if (end===0) break
+    if (end && end>latest) latest=end
+  }
+  return latest
+}
 const windows={
   上午:[9,12],下午:[12,18],晚上:[18,21],默认:[9,21],暂停:[0,0]
 } as const
@@ -64,9 +89,10 @@ export function greetingReceipt(text:string) {
 export function greetingTime(m:Mind,now:number) {
   const hour=new Date(now).getHours()
   if (hour<9 || hour>=21 || now<m.quietUntil) return false
+  if (now<quietDeadline(m)) return false
   for (let i=m.turns.length-1;i>=0;i--) {
     const t=m.turns[i]
-    if (t.reason!=='问候时间') continue
+    if (t.reason!=='问候时间' || t.quietEnd!==undefined) continue
     const key=greetingRequest(t.text)
     if (!key) continue
     const [from,to]=windows[key]

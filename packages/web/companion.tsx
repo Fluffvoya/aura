@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Mind, MindAction } from '../contracts/mind.ts'
 import { Icon, Presence } from './presence.tsx'
-import { canGreet,greetingRequest } from '../../core/components/conversation.ts'
+import { canGreet,greetingCommand } from '../../core/components/conversation.ts'
 import { localRecap, progressCorrection } from '../../core/components/continuity.ts'
 import { forgetRequest } from '../../core/components/forget.ts'
 import { ToolCard } from './chatTools.tsx'
@@ -54,7 +54,7 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
     <form className="composer" onSubmit={e=>{
       e.preventDefault()
       if (!input.trim()||busy) return
-      if (greetingRequest(input)) {
+      if (greetingCommand(input)) {
         act({type:'greetingWindow',text:input},()=>update(''))
         return
       }
