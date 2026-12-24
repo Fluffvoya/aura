@@ -63,7 +63,7 @@ const groups=[
 ]
 // Only interchangeable terms can supersede a preference. Related activities
 // such as morning and evening runs remain separate facts.
-function topicKey(text:string) {
+export function topicKey(text:string) {
   return text.replace(/(?:遛弯|漫步)$/,'散步').replace(/^单车$/,'自行车')
     .replace(/影片$/,'电影').replace(/看书$/,'阅读').replace(/下厨$/,'做饭')
 }

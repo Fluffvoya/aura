@@ -2,13 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import type { Mind, MindAction } from '../contracts/mind.ts'
 import { Icon, Presence } from './presence.tsx'
 import { canGreet } from '../../core/components/conversation.ts'
+import { forgetRequest } from '../../core/components/forget.ts'
 import { ToolCard } from './chatTools.tsx'
 import type { Snapshot } from '../contracts/calendar.ts'
 type Act=(action:MindAction,done?:()=>void)=>void
 export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:{data:Snapshot;save:(turn:Mind['turns'][number])=>void;notices:React.ReactNode;onComposing:(active:boolean)=>void;partial?:string;stop:()=>void;act:Act;busy:boolean}) {
   const {mind:m,model}=data
+  const [notice,setNotice]=useState('')
   const [input,setInput]=useState('')
   function update(value:string) {
+    setNotice('')
     setInput(value)
     onComposing(!!value.trim())
   }
@@ -47,8 +50,21 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
     <form className="composer" onSubmit={e=>{
       e.preventDefault()
       if (!input.trim()||busy) return
+      const request=forgetRequest(m,input)
+      if (request) {
+        if ('error' in request) return setNotice(request.error)
+        const {item}=request
+        if (window.confirm('从本机永久删除“'+item.value+'”的原始对话和 '+(item.updates?.length??0)+' 条关联进展？相关回复会失效。已发送给模型的内容无法撤回。')) {
+          act({type:'forget',id:item.id},()=>{
+            update('')
+            setNotice('已从本机删除这条记忆及关联进展。')
+          })
+        }
+        return
+      }
       act({type:'say',text:input},()=>update(''))
     }}>
+      {notice && <small className="engine" role="status">{notice}</small>}
       {!model?.enabled && <small className="engine">请在右上角「•••」的「模型服务」中连接模型。</small>}
       <div className="compose-actions">
         <textarea rows={1} maxLength={2000} aria-label="和 Aura 说话" placeholder="说点什么…" value={input} readOnly={busy}
