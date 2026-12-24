@@ -4,10 +4,26 @@ Aura 是以情感、记忆和持续对话为核心的本地陪伴应用。[产�
 
 - [对话](http://127.0.0.1:4173/#chat)默认打开。可以试试“我喜欢雨天散步”，点「记住」，重新解锁后问“你记得我喜欢什么吗？”。
 - [记忆](http://127.0.0.1:4173/#memory)支持检索、查看原句、修正、置顶、继续聊和遗忘。普通对话保留本地历史，只有明确记住的内容进入长期召回。
-- [内在](http://127.0.0.1:4173/#inner)展示模拟状态与近期依据，提供倾听、探索和简短三种风格。主动回访须总开关和单条记忆同时允许。当前为离线中文规则，没有接入生成模型。
+- [内在](http://127.0.0.1:4173/#inner)展示模拟状态与近期依据，提供倾听、探索和简短三种风格。主动回访须总开关和单条记忆同时允许。默认使用离线中文规则，可在右上角档案设置接入大模型。
 - [工具](http://127.0.0.1:4173/#toolbox)集中放置所有事务功能，可暂停自动运行。工具备份不含私人对话、记忆或心境，清除浏览器数据将丢失这些记录。
 
-[交付计划](doc/design/05-delivery.md)阶段 A 至 D 核心场景的浏览器模拟版。Node.js 24 即可运行，无需 Android 或 iOS SDK。
+[交付计划](doc/design/05-delivery.md)阶段 A 至 E 核心场景的浏览器模拟版。Node.js 24 即可运行，无需 Android 或 iOS SDK。
+
+## 阶段 E · 接入大模型
+
+1. 解锁后点右上角档案字母 **A / B**，在「大模型」选择预设或填写服务地址、模型名称及 API Key。地址可填到版本路径或完整的 /chat/completions。更换地址需要重新输入密钥并核对开关。
+2. 点「测试连接」。这会向所填服务发送“只回复 OK”，可能产生费用。测试成功后勾选「启用模型对话」，按需勾选近期对话和选中记忆，点「保存设置」。点顶部「对话」返回。
+3. 输入框显示服务主机和本轮范围。勾选「仅本地」可让这一轮使用本地规则并排除在后续普通历史之外。生成中可点「停止生成」保留输入。连接失败会标记本地回退，展开「回应依据」查看原因。
+4. 停用时取消「启用模型对话」并保存。要移除密钥，请点「删除配置和密钥」。清除对话与记忆、删除模型配置分别操作。已发给服务方的内容无法从 Aura 撤回。
+
+|预设|填写提示|
+|---|---|
+|[OpenAI](https://developers.openai.com/api/reference/resources/chat)|使用支持 Chat Completions 和流式文本的模型|
+|[DeepSeek](https://api-docs.deepseek.com/)|使用 OpenAI 兼容地址，确认账户可用模型|
+|[通义千问](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)|预设北京地域，其他地域按控制台填写服务地址、模型和相应密钥|
+|[Ollama](https://docs.ollama.com/api/openai-compatibility)|本机服务默认为 http://localhost:11434/v1，填写本机已安装的模型名，密钥可留空|
+
+浏览器直连服务，需允许当前应用来源的跨域 POST 和相应请求头。仅本机回环地址可用 HTTP。只在可信设备向可信服务输入个人密钥。密钥随当前档案加密，不进入工具备份，解锁期间浏览器仍能使用。多人部署应由受控的服务端网关保管服务商密钥。预设仅提供可编辑的示例，实际模型权限、跨域支持和费用以所用服务为准。
 
 ## 阶段 D · 离线体验
 
@@ -82,7 +98,7 @@ npm run preview
 
 ## 验证
 
-执行 `npm test` 运行 [核心用例](eval/mobile/mind.test.ts)、[助理用例](eval/mobile/assistant.test.ts)、[日程用例](eval/mobile/calendar.test.ts)、[独立日历用例](eval/mobile/independent.test.ts) 和 [会话与双端模拟用例](eval/mobile/session.test.ts)。执行 `npm run build` 完成类型检查、打包并生成离线应用包。
+执行 `npm test` 运行 [模型接入](eval/mobile/model.test.ts)、[阶段 D](eval/mobile/evolution.test.ts)、[核心用例](eval/mobile/mind.test.ts)、[助理用例](eval/mobile/assistant.test.ts)、[日程用例](eval/mobile/calendar.test.ts)、[独立日历用例](eval/mobile/independent.test.ts) 和 [会话与双端模拟用例](eval/mobile/session.test.ts)。执行 `npm run build` 完成类型检查、打包并生成离线应用包。
 
 |手动检查|操作|预期结果|
 |---|---|---|

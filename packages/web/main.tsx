@@ -4,6 +4,7 @@ import { fields as clean } from '../../core/components/calendar.ts'
 import { eveningPlans, propose } from '../../core/components/dialogue.ts'
 import { afternoon, blocks } from '../../core/components/planning.ts'
 import type { Action } from '../contracts/assistant.ts'
+const ModelSettings=lazy(async()=>({default:(await import('./modelSettings.tsx')).ModelSettings}))
 const AssistantPage = lazy(async()=>({default:(await import('./assistant.tsx')).AssistantPage}))
 const Board = lazy(async()=>({default:(await import('./board.tsx')).Board}))
 const Tools = lazy(async () => ({default:(await import('./tools.tsx')).Tools}))
@@ -11,7 +12,7 @@ import { EventFields } from './editor.tsx'
 import { addDays, dayKey, local } from './util.ts'
 import { instant, expand, DAY } from '../../core/components/time.ts'
 import type { AuraBridge, Change, Editor, Draft, Management, Entry, Preview, Profile, Snapshot } from '../contracts/calendar.ts'
-import { Companion } from './companion.tsx'
+const Companion=lazy(async()=>({default:(await import('./companion.tsx')).Companion}))
 import { Icon } from './presence.tsx'
 import type { MindAction } from '../contracts/mind.ts'
 import './style.css'
@@ -19,6 +20,7 @@ import './aura.css'
 
 const labels = { pending: '提醒待登记', accepted: '模拟提醒已登记', denied: '仅应用内可见', expired: '提醒时间已过', failed: '提醒登记失败', deferred: '等待空余名额', due: '提醒已到时' }
 const errors: Record<string, string> = {
+  cancelled:'已停止生成，这一轮未保存。',
   nameExists:'已有一个称呼，请到记忆中修正或遗忘原来的称呼。',
   cycle:'任务之间存在循环依赖，请调整前置任务。',
   conflict:'回收站已有相同来源的日程，请先恢复。',detached:'请先选择无法匹配的例外如何处理。',invalid:'请检查各项输入。',denied:'日历不可写，或会话已锁定。',range:'日期或文件超出可处理范围。',
@@ -52,7 +54,13 @@ export function Aura({ profile, switchTo, bridge }: {
   const [saved, mark] = useState('')
   const draftKey = useRef<string>(crypto.randomUUID())
   const writes = useRef(0)
+  const generation=useRef<AbortController|null>(null)
+  const [partial,stream]=useState<string>()
+  function stop() {
+    generation.current?.abort()
+  }
   function go(to: Route) {
+    stop()
     configure(false)
     notify('')
     warn('')
@@ -134,7 +142,10 @@ export function Aura({ profile, switchTo, bridge }: {
     }).catch(() => warn('本地数据读取失败，请重试。'))
     const timer = window.setInterval(reload, 30000)
     const changes = new BroadcastChannel('aura-' + profile)
-    changes.onmessage = reload
+    changes.onmessage = e=>{
+      if (e.data==='mind') stop()
+      reload()
+    }
     window.addEventListener('focus', reload)
     return () => { window.removeEventListener('focus', reload); clearInterval(timer); changes.close() }
   }, [bridge])
@@ -159,15 +170,29 @@ export function Aura({ profile, switchTo, bridge }: {
     })
       .catch(()=>warn('检查中断，请刷新后重试。'))
   }
+  async function refreshMind() {
+    const channel=new BroadcastChannel('aura-'+profile)
+    channel.postMessage('mind')
+    channel.close()
+    setData(await bridge.read())
+  }
   function converse(action:MindAction,done?:()=>void) {
     if (!data) return
     void perform(async()=>{
-      await bridge.converse(action,data.mind.version)
-      done?.()
-      const channel=new BroadcastChannel('aura-'+profile)
-      channel.postMessage('mind')
-      channel.close()
-      setData(await bridge.read())
+      const remote=action.type==='say' && !action.local && data.model?.enabled && (!action.context||data.model.memory)
+      const controller=remote?new AbortController():null
+      generation.current=controller
+      if (controller) stream('')
+      try {
+        await bridge.converse(action,data.mind.version,controller?{
+          signal:controller.signal,progress:value=>{if (!controller.signal.aborted) stream(value)}
+        }:undefined)
+        done?.()
+        await refreshMind()
+      } finally {
+        stream(undefined)
+        generation.current=null
+      }
     })
   }
   function assist(action:Action,done?:()=>void) {
@@ -268,6 +293,11 @@ export function Aura({ profile, switchTo, bridge }: {
       <span>本地档案</span>
       <button aria-label="档案与提醒设置" onClick={() => configure(!settings)} disabled={busy}>{profile}</button>
     </header>
+    {settings && data && <div className="space">
+      <Suspense fallback={<p>正在打开模型设置…</p>}>
+        <ModelSettings key={data.mind.version} bridge={bridge} model={data.model} version={data.mind.version} refresh={refreshMind}/>
+      </Suspense>
+    </div>}
     {settings && <section>
       <h2>档案与提醒</h2>
       <button disabled={busy} onClick={() => switchTo(profile === 'A' ? 'B' : 'A')}>切换到档案 {profile === 'A' ? 'B' : 'A'}</button>
@@ -285,7 +315,7 @@ export function Aura({ profile, switchTo, bridge }: {
     {!draft && utility && <div className="crumb">
       <button onClick={()=>go('toolbox')}><Icon name="back"/>工具</button> / {routes[route]}
     </div>}
-    {!draft && !settings && data && core && <Companion m={data.mind} page={route} go={go} act={converse} busy={busy}/>}
+    {!draft && !settings && data && core && <Suspense fallback={<p>正在打开对话…</p>}><Companion model={data.model} partial={partial} stop={stop} m={data.mind} page={route} go={go} act={converse} busy={busy}/></Suspense>}
     {!draft && route==='toolbox' && <div className="space">
       <h1>工具</h1><p>按需打开。这里的数据不会自动进入共同记忆。</p>
       {data && <label><input type="checkbox" checked={!data.toolsPaused} disabled={busy} onChange={e=>{

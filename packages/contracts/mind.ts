@@ -4,6 +4,7 @@ export type Volume = '轻'|'中'|'响'
 export type Feedback = '多问'|'少问'
 export type Turn = {
   id:string; at:number; text:string; reply:string; tone:Tone
+  local?:boolean; engine?:'model'|'fallback'; history?:string[]
   source?:string; reason:string; style:Style; explicit:boolean; volume?:Volume; feedback?:Feedback; feedbackAt?:number
 }
 export type Memory = {
@@ -16,7 +17,7 @@ export type Mind = {
   associations?:boolean; prompt?:{source:string; at:number}
 }
 export type MindAction =
-  | { type:'say'; text:string; tone?:Tone; context?:string; volume?:Volume }
+  | { type:'say'; text:string; tone?:Tone; context?:string; volume?:Volume; local?:boolean }
   | { type:'associations'; enabled:boolean }
   | { type:'feedback'; id:string; value:Feedback|null }
   | { type:'resetFeedback' }

@@ -1,3 +1,4 @@
+import type { ModelInput, ModelView, Generation } from './model.ts'
 import type { Mind, MindAction } from './mind.ts'
 import type { Assistant, Action, Evidence } from './assistant.ts'
 export type Profile = 'A' | 'B'
@@ -97,6 +98,7 @@ export type Recovery = { key: string; change: Editor }
 export type Snapshot = Library & {
   toolsPaused:boolean
   mind: Mind
+  model?: ModelView
   assistant: Assistant
   undo: boolean
   seq: number
@@ -108,7 +110,9 @@ export type Snapshot = Library & {
 }
 export interface AuraBridge {
   pauseTools(paused:boolean):Promise<void>
-  converse(action:MindAction,version:number):Promise<void>
+  configureModel(input:ModelInput|null,version:number):Promise<void>
+  testModel(input:ModelInput,version:number,signal:AbortSignal):Promise<void>
+  converse(action:MindAction,version:number,generation?:Generation):Promise<void>
   assist(action:Action,version:number):Promise<void>
   trial(url:string):Promise<Evidence|undefined>
   check(id:string,scheduled?:boolean):Promise<boolean>
