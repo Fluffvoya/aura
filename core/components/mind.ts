@@ -2,7 +2,8 @@ import type { Mind, MindAction, Tone, Memory, Turn } from '../../packages/contra
 
 import { mention, canGreet, declinedTopic, invitationReply, asksName, asksPreference, personalFact, preferenceTopic, privateMessage, styleRequest, upcoming, goal, relation } from './conversation.ts'
 
-import {continuation,detail} from './continuity.ts'
+import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
+import {continuation,detail,restorePause,samePet} from './continuity.ts'
 const hour=3600000
 export const freshMind=():Mind=>({
   version:0,turns:[],memories:[],style:'倾听',quietUntil:0,lastPrompt:0
@@ -95,9 +96,12 @@ function retrieve(m:Mind,text:string,now:number) {
     return mention(text,person)
   })
   if (named) return people.length===1?people[0]:null
+  const topics=lifeCues(text)
+  if (topics.length>1) return null
   const active=m.memories.filter(item=>{
     const key=!item.closed && item.kind==='经历' && goal(item.value)
-    return key && text.includes(key)
+    return key && (text.includes(key) || topics.includes(key)) &&
+      (key!=='养宠物' || samePet(item.value,text))
   })
   if (active.length) return active.length===1?active[0]:null
   const query=words(text)
@@ -110,6 +114,7 @@ function retrieve(m:Mind,text:string,now:number) {
   let best:Memory|undefined, high=0, tied=false
   for (const [index,item] of m.memories.entries()) {
     if (preference && /不喜欢|不再喜欢|讨厌|不(?:再)?(?:爱吃|爱喝|偏好|习惯)/.test(item.value)) continue
+    if (lifeGoal(item.value)==='养宠物' && !samePet(item.value,text)) continue
     const tags=words(item.value)
     let score=0
     for (const tag of query) if (tags.has(tag)) score++
@@ -129,7 +134,7 @@ function retrieve(m:Mind,text:string,now:number) {
   // A tied topic is not a miss: don't fall back to a looser synonym or greeting.
   if (tied && !general && !name && !preference) return null
   if (!best && !specific && /记得|之前|上次|当时/.test(text)) {
-    const hits=m.memories.filter(item=>item.updates && detail(m,item,text))
+    const hits=m.memories.filter(item=>item.updates && (lifeGoal(item.value)!=='养宠物' || samePet(item.value,text)) && detail(m,item,text))
     if (hits.length) return hits.length===1?hits[0]:null
   }
   return best??(specific?null:undefined)
@@ -205,14 +210,18 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
   // Keep the visible question with its answer. It shares the original source's lifetime.
   if (m.prompt?.text && m.prompt.source===turn.source && canGreet(m,turn.at)) turn.greeting=m.prompt.text
   const fact=personalFact(m,turn.text)
-  const link=turn.source && !turn.local && !turn.tool && continuation(m,turn.text,turn.at,context)
-  if (link && link.item.id===turn.source) {
+  const link=!turn.local && !turn.tool && continuation(m,turn.text,turn.at,context)
+  if (link && (!turn.source || link.item.id===turn.source)) {
+    // Local continuity is independent of permission to send evidence to a provider.
+    turn.source=link.item.id
     const item=link.item
     item.updates??=[]
     item.updates.push(turn.id)
     item.at=turn.at
     item.revision++
     if (link.closed) item.closed=true
+    if (link.paused) item.paused=true
+    else delete item.paused
   }
   const decline=invitationReply(turn.text)
   if (decline) {
@@ -236,8 +245,11 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
   const request=styleRequest(turn.text)
   if (request && !turn.local) m.style=request
   const person=fact?.kind==='关系' && relation(fact.value)
+  const life=fact?.kind==='经历' && lifeGoal(fact.value)
   const duplicate=fact && m.memories.some(x=>{
     if (x.closed) return false
+    if (life && x.kind==='经历' && lifeGoal(x.value)===life &&
+        (life!=='养宠物' || petSpecies(x.value)===petSpecies(fact.value))) return true
     if (x.value===fact.value) return true
     const prior=person && x.kind==='关系' && relation(x.value)
     return person && prior && person.person===prior.person && person.role===prior.role
@@ -286,6 +298,7 @@ export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) 
           unlink(m,parent.id)
           if (parent.updates?.at(-1)===a.id) delete parent.closed
           parent.updates=parent.updates?.filter(id=>id!==a.id)
+          restorePause(m,parent)
           const last=parent.updates?.at(-1)??parent.id
           parent.at=m.turns.find(t=>t.id===last)?.at??parent.at
           parent.revision++
@@ -304,6 +317,7 @@ export function applyMind(m:Mind,a:Exclude<MindAction,{type:'say'}>,now:number) 
         for (const t of m.turns) if (mem.updates?.includes(t.id)) t.local=true
         delete mem.updates
         delete mem.closed
+        delete mem.paused
         Object.assign(mem,{value,kind:kind(value),revision:mem.revision+1,at:now})
       }
       break
@@ -353,7 +367,7 @@ export function reflect(m:Mind,now:number) {
   const local=new Date(now).getHours()
   if (local<9 || local>=21 || now<m.quietUntil || now-m.lastPrompt<24*hour ||
     now-(m.turns.at(-1)?.at??0)<4*hour || m.prompt) return
-  const item=m.memories.filter(x=>!x.declined && !x.closed && x.kind!=='称呼' && x.kind!=='关系' && !privateMessage(x.value) &&
+  const item=m.memories.filter(x=>!x.declined && !x.closed && !x.paused && x.kind!=='称呼' && x.kind!=='关系' && !privateMessage(x.value) &&
     (!goal(x.value) || now-x.at<14*24*hour) &&
     now-x.at>=24*hour&&(!x.asked||now-x.asked>=7*24*hour) &&
     (!upcoming.test(x.value) || now-x.at<72*hour && x.asked===undefined))
