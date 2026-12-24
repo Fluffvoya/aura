@@ -1,0 +1,154 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {IDBFactory} from 'fake-indexeddb'
+import {freshMind,reflect} from '../../core/components/mind.ts'
+import {timeline,summary} from '../../core/components/continuity.ts'
+import {connect} from '../../core/runtime/browser.ts'
+import {simulateAction} from './simulateAction.ts'
+import type {Mind} from '../../packages/contracts/mind.ts'
+
+const start=+new Date(2026,4,4,10),day=86400000
+function say(m:Mind,text:string,d=0,context?:string) {
+  simulateAction(m,{type:'say',text,context},start+d*day)
+  return m.turns.at(-1)!
+}
+
+test('a month of study survives reopening, bounds provider context and retires completed goals',async t=>{
+  globalThis.indexedDB=new IDBFactory()
+  let now=start
+  const requests:string[]=[]
+  t.mock.method(globalThis,'fetch',async(_url:string,options:RequestInit)=>{
+    requests.push(String(options.body))
+    return Response.json({choices:[{message:{content:'收到'}}]})
+  })
+  const open=()=>connect('local',undefined,false,()=>now)
+  let a=await open()
+  await a.configureModel({base:'http://localhost/v1',model:'test',history:true,memory:true,contextual:true,enabled:true},0)
+  async function send(text:string,d:number) {
+    now=start+d*day
+    await a.converse({type:'say',text},(await a.read()).mind.version)
+  }
+  await send('我最近在准备考研',0)
+  await send('数学真的太难了',2)
+  await send('今天模拟考进步了',10)
+  a.close()
+  a=await open()
+  await send('终于考完了',30)
+  assert.match(requests.at(-1)!,/考研.*数学.*模拟考/)
+  await send('还记得考研吗？',31)
+  assert.match(requests.at(-1)!,/考研.*模拟考.*终于考完了/)
+  assert.doesNotMatch(requests.at(-1)!,/数学/)
+  await send('你还记得之前数学怎么样吗？',31)
+  assert.match(requests.at(-1)!,/数学.*终于考完了/)
+  assert.doesNotMatch(requests.at(-1)!,/模拟考/)
+  const m=(await a.read()).mind
+  assert.equal(m.memories.length,1)
+  assert.equal(m.memories[0].closed,true)
+  assert.equal(timeline(m,m.memories[0]).length,3)
+  now+=2*day
+  await a.reconcile()
+  assert.equal((await a.read()).mind.prompt,undefined)
+  await a.converse({type:'forget',id:m.memories[0].id},(await a.read()).mind.version)
+  const after=(await a.read()).mind
+  assert.doesNotMatch(JSON.stringify(after),/数学真的太难了|模拟考|终于考完了/)
+  assert.deepEqual(after.turns.map(x=>x.text),['还记得考研吗？','你还记得之前数学怎么样吗？'])
+  assert.ok(after.turns.every(x=>!x.reply && x.reason==='已失效'))
+  await send('你好',34)
+  assert.doesNotMatch(requests.at(-1)!,/考研|数学|模拟考|终于考完了/)
+  a.close()
+})
+
+test('a relative, friend and pet stay distinct from user preferences',()=>{
+  const m=freshMind()
+  const friend=say(m,'小林是我的朋友')
+  const sister=say(m,'我的姐姐叫小雨')
+  const cat=say(m,'我家的猫叫豆包')
+  say(m,'小林喜欢咖啡',3)
+  say(m,'小雨毕业了',4)
+  say(m,'豆包喜欢鱼',5)
+  assert.equal(m.memories.length,3)
+  assert.equal(say(m,'我喜欢什么？',6).source,undefined)
+  for(const [id,text,detail] of [[friend.id,'小林喜欢什么？','咖啡'],[sister.id,'小雨是谁？','毕业'],[cat.id,'我的猫叫什么？','鱼']]) {
+    assert.equal(say(m,text,7).source,id)
+    assert.ok(summary(m,m.memories.find(x=>x.id===id)!).includes(detail))
+  }
+  reflect(m,start+9*day)
+  assert.equal(m.prompt,undefined)
+  simulateAction(m,{type:'correct',id:friend.id,value:'我的朋友叫小夏'},start+10*day)
+  assert.equal(say(m,'小林是谁？',11).source,undefined)
+  assert.equal(say(m,'小夏是谁？',11).source,friend.id)
+  assert.ok(!summary(m,m.memories.find(x=>x.id===friend.id)!).includes('咖啡'))
+})
+
+test('ambiguous, expired, paused, private or hypothetical progress stays separate',()=>{
+  const m=freshMind()
+  const first=say(m,'我最近在准备考研')
+  say(m,'我在准备期末考试')
+  say(m,'数学真的太难了',3)
+  say(m,'终于考完了',4)
+  assert.ok(m.memories.every(x=>!x.updates))
+  for (const text of ['数学真的太难了，别记','数学真的太难了，如果放弃','数学真的太难了吗？']) say(m,text,5,first.id)
+  simulateAction(m,{type:'pauseMemory',paused:true},start+5*day)
+  say(m,'终于考完了',6,first.id)
+  simulateAction(m,{type:'pauseMemory',paused:false},start+7*day)
+  say(m,'考研结束了',50)
+  assert.ok(m.memories.every(x=>!x.updates))
+  const final=say(m,'终于考完了',51,first.id)
+  assert.equal(m.memories[1].closed,true)
+  simulateAction(m,{type:'delete',id:final.id},start+52*day)
+  assert.ok(m.memories.every(x=>!x.closed))
+})
+
+test('controls silence a pending check-in and allow a later one with fresh progress',()=>{
+  const m=freshMind()
+  const event=say(m,'我在准备比赛')
+  reflect(m,start+day)
+  assert.equal(m.prompt?.source,event.id)
+  simulateAction(m,{type:'revisit',id:event.id,enabled:false},start+day)
+  assert.equal(m.prompt,undefined)
+  say(m,'比赛晋级了',8)
+  reflect(m,start+10*day)
+  assert.ok(!m.prompt)
+  simulateAction(m,{type:'revisit',id:event.id,enabled:true},start+10*day)
+  reflect(m,start+11*day)
+  assert.ok(m.prompt)
+  assert.match(summary(m,m.memories[0]),/比赛晋级/)
+  reflect(m,start+30*day)
+  assert.equal(m.prompt,undefined)
+})
+
+test('a later request to listen supersedes earlier requests for questions',()=>{
+  const m=freshMind()
+  say(m,'多问点',0)
+  assert.equal(say(m,'今天还不错',3).style,'探索')
+  say(m,'不要急着给建议',4)
+  assert.equal(m.style,'倾听')
+})
+
+test('same names require explicit context and repeated introductions stay unique',()=>{
+  const m=freshMind()
+  const friend=say(m,'我的朋友叫小林')
+  say(m,'小林是我的朋友')
+  say(m,'我的同事叫小林')
+  say(m,'我朋友叫我出去玩')
+  assert.equal(m.memories.length,2)
+  assert.equal(say(m,'小林喜欢奶茶').source,undefined)
+  assert.ok(m.memories.every(x=>!x.updates))
+  say(m,'小林喜欢奶茶',2,friend.id)
+  assert.equal(m.memories[1].updates?.length,1)
+  assert.equal(m.memories[0].updates,undefined)
+})
+
+test('a reply closes only the prompted event and a new occurrence stays independent',()=>{
+  const m=freshMind()
+  const old=say(m,'明天有面试')
+  reflect(m,start+day)
+  m.prompt!.text='面试怎么样？'
+  say(m,'通过了',1)
+  assert.equal(m.memories[0].closed,true)
+  const next=say(m,'明天有面试',10)
+  assert.equal(m.memories.length,2)
+  assert.equal(say(m,'面试怎么样？',10).source,next.id)
+  assert.equal(m.memories[1].id,old.id)
+  assert.ok(!m.memories[0].closed)
+})
