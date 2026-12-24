@@ -67,7 +67,7 @@ export function AssistantPage({data,assist,check,busy,begin,move,create,today,op
     {!today && <>
       <button onClick={()=>show(0)}>返回收件箱</button>
       <h2>定时周报 · 全部项目</h2>
-      <p>{a.digest?'下次计划 '+stamp(a.digest.next):'尚未开启'} · 使用设备当地时间，锁定或关闭后在下次解锁时补一份。</p>
+      <p>{a.digest?'下次计划 '+stamp(a.digest.next):'尚未开启'} · 使用设备当地时间，关闭后在下次打开时补一份。</p>
       <form onSubmit={e=>{
         e.preventDefault()
         const f=new FormData(e.currentTarget)
@@ -226,7 +226,7 @@ export function AssistantPage({data,assist,check,busy,begin,move,create,today,op
           {a.tasks.filter(t=>t.note===selectedNote&&!['完成','取消'].includes(t.status)).map(t=>
             <option value={t.id} key={t.id}>完成任务 · {t.title}</option>)}
         </select></label>
-        <p>立即读取该网址，之后仅在解锁前台检查。只在应用内显示变化。群公告仅使用已保存的原文。</p>
+        <p>立即读取该网址，之后仅在前台检查。只在应用内显示变化。群公告仅使用已保存的原文。</p>
         <button disabled={reading} className="primary">授权只读并检查</button>
       </fieldset></form>
       {watches.map(w=>{

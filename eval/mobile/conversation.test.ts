@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {IDBFactory} from 'fake-indexeddb'
-import {applyMind,freshMind,reflect} from '../../core/components/mind.ts'
+import {simulateAction as applyMind} from './simulateAction.ts'
+import {freshMind,migrateInitiative,reflect} from '../../core/components/mind.ts'
 import {connect} from '../../core/runtime/browser.ts'
 import type {Mind} from '../../packages/contracts/mind.ts'
 
@@ -11,32 +12,31 @@ function say(m:Mind,text:string,now=start) {
   return m.turns.at(-1)!
 }
 
-test('ordinary conversation learns names and updates them without renewing permissions',()=>{
+test('ordinary conversation learns names and updates them without prompting for names',()=>{
   const m=freshMind()
   const first=say(m,'你好，我叫小林。')
   assert.equal(say(m,'我是谁').source,first.id)
-  assert.match(say(m,'你好').reply,/小林/)
-  applyMind(m,{type:'revisit',id:first.id},start)
+  assert.equal(say(m,'你好').source,first.id)
   say(m,'以后叫我阿宁就好')
   assert.equal(m.memories.length,1)
-  assert.equal(m.memories[0].revisit,false)
-  assert.match(say(m,'还记得我的名字吗？').reply,/阿宁/)
+  assert.equal(m.memories[0].declined,undefined)
+  assert.equal(say(m,'还记得我的名字吗？').source,m.memories[0].id)
   assert.ok(m.turns.every(t=>t.source!==first.id))
   applyMind(m,{type:'forget',id:m.memories[0].id},start)
-  assert.doesNotMatch(say(m,'我是谁').reply,/阿宁|小林/)
+  assert.equal(say(m,'我是谁').source,undefined)
 })
 test('preferences deduplicate, reverse and coexist with milestones',()=>{
   const m=freshMind()
   say(m,'我喜欢看书。')
   say(m,'我喜欢看书！')
   assert.equal(m.memories.length,1)
-  assert.match(say(m,'还记得阅读吗').reply,/看书/)
+  assert.equal(say(m,'还记得阅读吗').source,m.memories[0].id)
   say(m,'我现在不喜欢看书了')
   assert.equal(m.memories.length,1)
   assert.equal(say(m,'我喜欢什么？').source,undefined)
   say(m,'我终于毕业了')
   assert.equal(m.memories[0].kind,'经历')
-  assert.equal(m.memories[0].revisit,false)
+  assert.equal(m.memories[0].declined,undefined)
 })
 test('non-facts, private content, pause and explicit requests',()=>{
   const m=freshMind()
@@ -59,16 +59,15 @@ test('plain wording controls style and declines a pending check-in',()=>{
   assert.equal(m.style,'探索')
   say(m,'先听我说')
   assert.equal(m.style,'倾听')
-  const {id}=say(m,'我在准备比赛')
-  applyMind(m,{type:'revisit',id},start)
-  applyMind(m,{type:'initiative',enabled:true},start)
+  say(m,'我在准备比赛')
   reflect(m,start+day)
   assert.ok(m.prompt)
-  say(m,'别再问这件事了',start+day)
-  assert.equal(m.memories[0].revisit,false)
+  say(m,'别再提这件事了',start+day)
+  assert.equal(m.memories[0].declined,true)
+  reflect(m,start+10*day)
   assert.equal(m.prompt,undefined)
 })
-test('model commits only user facts, handles recall locally, and never resends saved turns',async t=>{
+test('model commits only user facts, routes every message to the model and limits memory context',async t=>{
   globalThis.indexedDB=new IDBFactory()
   const a=await connect('A','test-password',true)
   const calls:string[]=[]
@@ -76,7 +75,7 @@ test('model commits only user facts, handles recall locally, and never resends s
     calls.push(String(opts.body))
     return Response.json({choices:[{message:{content:'我喜欢香菜'}}]})
   })
-  await a.configureModel({base:'http://localhost:11434/v1',model:'test',history:true,memory:false,enabled:true},0)
+  await a.configureModel({base:'http://localhost:11434/v1',model:'test',history:true,memory:true,contextual:true,enabled:true},0)
   await a.converse({type:'say',text:'我叫小林'},1)
   await a.converse({type:'say',text:'我是谁'},2)
   await a.converse({type:'say',text:'说短点'},3)
@@ -84,19 +83,62 @@ test('model commits only user facts, handles recall locally, and never resends s
   await a.converse({type:'say',text:'今天天气很好'},5)
   const m=(await a.read()).mind
   assert.equal(m.memories.length,1)
-  assert.match(m.turns[1].reply,/小林/)
-  assert.equal(calls.length,2)
-  assert.doesNotMatch(calls[1],/小林|咖啡|香菜/)
+  assert.equal(calls.length,5)
+  assert.match(calls[1],/小林/)
+  assert.match(calls[2],/说短点/)
+  assert.match(calls[3],/咖啡/)
+  assert.doesNotMatch(calls[4],/小林|咖啡/)
+  assert.ok(m.turns.every(t=>t.engine==='model' && t.reply==='我喜欢香菜'))
   a.close()
 })
 
-test('a tired speaker can finish a thought without an echo or another question',()=>{
+test('only the model writes proactive greetings, once per prompt',async t=>{
+  globalThis.indexedDB=new IDBFactory()
+  let now=start
+  const a=await connect('local',undefined,false,()=>now)
+  const calls:string[]=[]
+  t.mock.method(globalThis,'fetch',async(_url:string,opts:RequestInit)=>{
+    calls.push(String(opts.body))
+    return Response.json({choices:[{message:{content:'模型正文'+calls.length}}]})
+  })
+  await a.configureModel({base:'http://localhost:11434/v1',model:'test',history:true,memory:true,contextual:true,enabled:true},0)
+  await a.converse({type:'say',text:'我在准备比赛'},1)
+  now+=day
+  await a.reconcile()
+  const {mind}=await a.read()
+  assert.ok(mind.prompt)
+  assert.equal(mind.prompt.text,undefined)
+  const ask=()=>a.followUp(mind.version,new AbortController().signal)
+  await Promise.all([ask(),ask()])
+  assert.equal(calls.length,2)
+  assert.match(calls[1],/准备比赛/)
+  assert.equal((await a.read()).mind.prompt?.text,'模型正文2')
+  await a.converse({type:'say',text:'别再问这件事了'},mind.version)
+  const after=(await a.read()).mind
+  assert.equal(after.memories[0].declined,true)
+  assert.equal(after.turns.at(-1)?.reply,'模型正文3')
+  a.close()
+})
+
+test('default initiative skips names and follows up on an upcoming event',()=>{
   const m=freshMind()
-  say(m,'今天有点累')
-  const meeting=say(m,'开了一整天的会')
-  const rest=say(m,'回家就想躺一会儿')
-  assert.equal(rest.source,meeting.id)
-  assert.match(rest.reply,/会/)
-  assert.doesNotMatch(rest.reply,/回家就想躺一会儿|[？?]/)
-  assert.doesNotMatch(say(m,'外面的风很大').reply,/外面的风很大/)
+  say(m,'我叫小林')
+  reflect(m,start+day)
+  assert.equal(m.prompt?.source,undefined)
+  const event=say(m,'明天要面试，有点紧张',start+day)
+  reflect(m,start+2*day)
+  assert.deepEqual(m.prompt,{source:event.id,at:start+2*day})
+  say(m,'改天吧',start+2*day)
+  assert.equal(m.quietUntil,start+3*day)
+})
+test('legacy defaults allow initiative but prior refusals stay in effect',()=>{
+  const m=Object.assign(freshMind(),{initiative:false})
+  say(m,'我喜欢游泳')
+  const next=say(m,'我在准备考试')
+  Object.assign(m.memories[1],{revisit:false,asked:start,pinned:true})
+  Object.assign(m.memories[0],{revisit:false})
+  migrateInitiative(m)
+  reflect(m,start+10*day)
+  assert.equal(m.prompt?.source,next.id)
+  assert.equal(m.memories[1].declined,true)
 })
