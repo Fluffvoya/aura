@@ -13,7 +13,7 @@ export type Turn = {
 }
 export type Memory = {
   id:string; at:number; value:string; revision:number
-  updates?:string[]; closed?:boolean
+  updates?:string[]; closed?:boolean; paused?:boolean
   kind:'偏好'|'称呼'|'经历'|'关系'; pinned:boolean; declined?:boolean; asked?:number
 }
 export type Mind = {

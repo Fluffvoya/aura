@@ -126,7 +126,7 @@ export async function connect(profile: Profile, password: string | undefined, se
           if (!p || p.attempted || version!==s.mind.version || !canGreet(s.mind,at) ||
               !config?.enabled || !config.memory || !config.contextual || signal.aborted) return
           const item=s.mind.memories.find(x=>x.id===p.source)
-          if (!item || item.closed || item.declined || privateMessage(item.value)) return
+          if (!item || item.closed || item.paused || item.declined || privateMessage(item.value)) return
           p.attempted=true
           return {config,value:summary(s.mind,item),id:item.id,instructions:greetingInstructions(s.mind,at)}
         })
