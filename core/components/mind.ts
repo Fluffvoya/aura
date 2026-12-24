@@ -4,7 +4,7 @@ import { mention, canGreet, allowedTopic, declinedTopic, invitationReply, asksNa
 
 import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
-import {continuation,detail,restorePause,samePet} from './continuity.ts'
+import {continuation,detail,restorePause,samePet,eventWindow} from './continuity.ts'
 const hour=3600000
 export const freshMind=():Mind=>({
   version:0,turns:[],memories:[],style:'倾听',quietUntil:0,lastPrompt:0
@@ -120,10 +120,15 @@ function retrieve(m:Mind,text:string,now:number) {
     return mention(text,person)
   })
   if (named) return people.length===1?people[0]:null
+  // A reference to another person or a hypothetical situation is not a
+  // request to disclose the user's timeline, even when words overlap.
+  if (/^(?:听说|据说|如果|假如|要是|比如|假设)|^(?:最近|今天|昨天)?(?:我(?:的)?|一位|一个)?(?:朋友|同事|同学|室友|别人|他|她|小伙伴|姐姐|哥哥|爸爸|妈妈)/.test(text)) return null
+  const recall=/记得|之前|上次|当时/.test(text)
   const topics=lifeCues(text)
   if (topics.length>1) return null
   const active=m.memories.filter(item=>{
     const key=!item.closed && item.kind==='经历' && goal(item.value)
+    if (key && lifeGoal(item.value) && !recall && (now<item.at || now-item.at>eventWindow)) return false
     return key && (text.includes(key) || topics.includes(key)) &&
       (key!=='养宠物' || samePet(item.value,text))
   })
@@ -138,7 +143,9 @@ function retrieve(m:Mind,text:string,now:number) {
   let best:Memory|undefined, high=0, tied=false
   for (const [index,item] of m.memories.entries()) {
     if (preference && /不喜欢|不再喜欢|讨厌|不(?:再)?(?:爱吃|爱喝|偏好|习惯)/.test(item.value)) continue
-    if (lifeGoal(item.value)==='养宠物' && !samePet(item.value,text)) continue
+    const life=item.kind==='经历' && lifeGoal(item.value)
+    if (life && !general && (!recall || !topics.includes(life) ||
+        life==='养宠物' && !samePet(item.value,text))) continue
     const tags=words(item.value)
     let score=0
     for (const tag of query) if (tags.has(tag)) score++
@@ -157,7 +164,7 @@ function retrieve(m:Mind,text:string,now:number) {
   }
   // A tied topic is not a miss: don't fall back to a looser synonym or greeting.
   if (tied && !general && !name && !preference) return null
-  if (!best && !specific && /记得|之前|上次|当时/.test(text)) {
+  if (!best && !specific && recall) {
     const hits=m.memories.filter(item=>item.updates && (lifeGoal(item.value)!=='养宠物' || samePet(item.value,text)) && detail(m,item,text))
     if (hits.length) return hits.length===1?hits[0]:null
   }
@@ -267,7 +274,7 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
   const person=fact?.kind==='关系' && relation(fact.value)
   const life=fact?.kind==='经历' && lifeGoal(fact.value)
   const duplicate=fact && m.memories.some(x=>{
-    if (x.closed) return false
+    if (x.closed || life && turn.at-x.at>eventWindow) return false
     if (life && x.kind==='经历' && lifeGoal(x.value)===life &&
         (life!=='养宠物' || petSpecies(x.value)===petSpecies(fact.value))) return true
     if (x.value===fact.value) return true
