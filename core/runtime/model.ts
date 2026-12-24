@@ -2,6 +2,7 @@ import type { ModelInput, ModelSettings } from '../../packages/contracts/model.t
 import type { Mind, Turn } from '../../packages/contracts/mind.ts'
 import {canGreet,privateMessage,invitationReply,personalFact} from '../components/conversation.ts'
 import {summary} from '../components/continuity.ts'
+import { isStyleCue } from '../components/style.ts'
 import { feeling } from '../components/mind.ts'
 
 export type ModelConfig=ModelSettings & {key:string}
@@ -55,7 +56,7 @@ export function modelPrompt(m:Mind,turn:Turn,context:string|undefined,config:Mod
     memory && turn.reason==='省略目标的进展'?'本轮没有说明具体目标或科目。关联只是猜测，不要当成事实。需要区分时可简短确认。':'',
     decline?'对方不想继续这个话题，尊重对方的边界，简短收住。':'',
     m.pausedMemory||turn.local?'不要承诺记住本轮内容。':'',
-    decline || repeated?'':turn.style==='倾听'?'先听对方说完，少追问，没被请求时不列解决步骤。':
+    decline || repeated && turn.style!=='简短'?'':turn.style==='倾听'?'先听对方说完，少追问，没被请求时不列解决步骤。':
       turn.style==='简短'?'只用短句。':gentle||turn.volume==='轻'?'':'对方想一起梳理时，可以顺着话题提问。',
     decline?'':turn.tone==='喜悦'?'可以轻快地接话。':gentle?'先回应眼前的感受，留点空间。除非对方主动求助，不急着给建议。':
       state.mood<-.22 || state.arousal<-.35?'语气放缓，给对方留点空间。':
@@ -81,7 +82,7 @@ export function modelPrompt(m:Mind,turn:Turn,context:string|undefined,config:Mod
       if (!needed.has(t.id)) continue
       if (t.local || t.source || t.reason==='已失效' || t.reason==='等待明确确认' ||
           t.history?.some(id=>privateIds.has(id)) ||
-          !privateIds.has(t.id) && !t.tool && personalFact(classifier,t.text)) privateIds.add(t.id)
+          !privateIds.has(t.id) && !t.tool && (isStyleCue(t.text) || personalFact(classifier,t.text))) privateIds.add(t.id)
     }
     for (const t of candidates) {
       if (privateIds.has(t.id)) continue
