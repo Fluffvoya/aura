@@ -41,7 +41,7 @@ test('E02: test sends a fixed phrase, saved secrets stay out of snapshots, backu
   })
   await assert.rejects(send(a,{type:'say',text:'私人内容'}),/modelMissing/)
   assert.equal((await a.read()).mind.turns.length,0)
-  await send(a,{type:'style',style:'倾听'})
+  await send(a,{type:'clear'})
   await a.testModel(config,1,new AbortController().signal)
   assert.equal((await a.read()).model,undefined)
   await a.configureModel(config,1)

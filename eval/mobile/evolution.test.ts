@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { IDBFactory } from 'fake-indexeddb'
 import {simulateAction as applyMind} from './simulateAction.ts'
-import { associationLimit, freshMind, temperament } from '../../core/components/mind.ts'
+import { associationLimit, freshMind } from '../../core/components/mind.ts'
 import { modelPrompt } from '../../core/runtime/model.ts'
 import { connect } from '../../core/runtime/browser.ts'
 import type { Mind, MindAction } from '../../packages/contracts/mind.ts'
@@ -53,29 +53,16 @@ test('D01: curated positive and unrelated prompts against competing memories',()
   for (const cue of ['唱片','书法','写字','电车','爬山','游泳']) assert.equal(say(m,cue).source,undefined)
 })
 
-test('D02: daily feedback, style override, withdrawal, removal and reset',()=>{
+test('D02: conversational cues and quiet speech guide follow-up questions',()=>{
   const m=freshMind()
-  const vote=(at:number)=>{
-    const {id}=say(m,'写完了',at)
-    applyMind(m,{type:'feedback',id,value:'多问'},at)
-    return id
-  }
-  vote(start);vote(start+1);vote(start+day)
-  assert.equal(temperament(m).tendency,'随风格')
-  const id=vote(start+2*day)
-  say(m,'画一幅画',start+3*day)
-  assert.match(instructions(m),/长期反馈：多问/)
+  say(m,'多问我几个问题')
+  assert.equal(m.style,'探索')
   applyMind(m,{type:'say',text:'画一幅画',volume:'轻'},start+3*day)
   assert.match(instructions(m),/本轮避免追问/)
-  applyMind(m,{type:'style',style:'简短'},start+3*day)
+  say(m,'说短点',start+3*day)
   say(m,'画一幅画',start+3*day)
   assert.match(instructions(m),/本轮避免追问/)
-  applyMind(m,{type:'feedback',id,value:null},start+3*day)
-  assert.equal(temperament(m).days,2)
-  applyMind(m,{type:'delete',id:vote(start+4*day)},start+4*day)
-  assert.equal(temperament(m).days,2)
-  applyMind(m,{type:'resetFeedback'},start+4*day)
-  assert.equal(temperament(m).days,0)
+  assert.equal(m.style,'简短')
 })
 
 for (const platform of ['Android','iOS'] as const) {
@@ -93,7 +80,6 @@ for (const platform of ['Android','iOS'] as const) {
       await send({type:'say',text:'去摄影',volume:'中'})
       const id=(await a.read()).mind.turns.at(-1)!.id
       if (!i) await send({type:'keep',id})
-      await send({type:'feedback',id,value:'少问'})
       now+=day
     }
     a.close()
@@ -102,7 +88,6 @@ for (const platform of ['Android','iOS'] as const) {
     b.close()
     const reopened=await connect('A',pass,false,()=>now)
     const m=(await reopened.read()).mind
-    assert.equal(temperament(m).tendency,'少问')
     assert.equal(m.turns[0].volume,'中')
     await reopened.reconcile()
     const active=(await reopened.read()).mind
@@ -123,15 +108,12 @@ test('D04: semantic budget, direct recall outside window and rejected labels',()
   assert.throws(()=>applyMind(m,{type:'say',text:'abc',volume:'raw' as never},start),/invalid/)
 })
 
-test('D04: only the latest 14 feedback days count, regardless of turn order',()=>{
+test('D04: legacy votes do not influence replies and manual controls are rejected',()=>{
   const m=freshMind()
-  const turns=Array.from({length:20},()=>say(m,'试试'))
-  for (const [i,t] of turns.reverse().entries())
-    applyMind(m,{type:'feedback',id:t.id,value:i<11?'多问':'少问'},start+i*day)
-  assert.deepEqual(temperament(m),{days:14,tendency:'少问'})
-  applyMind(m,{type:'style',style:'探索'},start+20*day)
-  say(m,'一起画画',start+20*day)
-  assert.match(instructions(m),/本轮避免追问/)
+  for(let i=0;i<3;i++) Object.assign(say(m,'今天还不错'),{feedback:'少问',feedbackAt:start+i*day})
+  say(m,'多问点',start+3*day)
+  assert.doesNotMatch(instructions(m),/长期反馈|本轮避免追问/)
+  for(const type of ['style','feedback','resetFeedback']) assert.throws(()=>applyMind(m,{type} as never,start),/invalid/)
 })
 
 test('D05: late microphone grant releases all tracks without opening audio processing',async()=>{

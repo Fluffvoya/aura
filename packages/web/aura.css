@@ -67,15 +67,12 @@ section,fieldset,.shelf button {border:1px solid var(--line)}
 .send {display:grid;place-items:center;min-height:48px;width:48px;padding:0;border-radius:50%;background:var(--brand);color:white}
 .send:enabled:hover,.primary:enabled:hover {background:#873619}
 .send:disabled {background:var(--soft);color:var(--brand);opacity:1}
-.privacy {text-align:center;font-size:.76rem;margin:13px 0 0;color:var(--muted)}
 .stream {flex:1;height:0;flex-basis:0;min-height:185px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;padding:10px}
 .home:has(.companion-page:not([hidden]) .stream) {height:100dvh}
 article {margin:8px 0 22px}
 .mine {overflow-wrap:anywhere;margin-left:auto;max-width:84%;width:fit-content;padding:12px 18px;background:var(--soft);border-radius:19px 19px 5px 19px;white-space:pre-wrap}
 .answer {margin-top:16px;align-items:flex-start;gap:12px;line-height:1.8;max-width:94%}
 .answer svg {color:var(--brand);flex:none;margin-top:4px}
-.quote {color:var(--brand);text-align:left}
-.quote {max-height:68px;overflow:auto}
 .invitation {max-height:150px;overflow:auto;margin:12px 10px 22px;overflow-wrap:anywhere}
 .gate {max-width:490px}
 .gate header {margin:0}
@@ -101,7 +98,6 @@ article {margin:8px 0 22px}
   .shelf button {padding:14px 18px}
   .welcome .presence {height:clamp(138px,30dvh,265px)}
   .composer {padding:6px 8px;border-radius:18px}
-  .privacy {font-size:.7rem}
   .gate section {padding:17px}
 }
 @media(max-width:350px){header nav svg{display:none}}

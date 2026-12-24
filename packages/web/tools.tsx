@@ -86,7 +86,7 @@ export function Tools({data,manage,bridge}:{data:Snapshot;manage:(c:Management)=
       {result && <><p>明文文件。私密标题替换为忙碌，省略备注、附件、参与人、内部关联、缓冲和指定时刻提醒。</p>
         <pre>{result}</pre><button className="primary" onClick={() => download('aura.ics',result,'text/calendar')}>下载 ICS</button></>}
     </section>
-    <section><h2>工具加密备份</h2><p>此备份不含对话和记忆。恢复工具不会覆盖这些内容。</p>
+    <section><h2>工具加密备份</h2><p>此备份不含私人对话及其关联记录。恢复工具不会覆盖这些内容。</p>
       <p>包含日历、附件、回收站、助理资料、任务、追踪和简报。恢复会覆盖备份所含模块，清空回执和草稿。网页追踪需重新授权。旧设备可能重复提醒。</p>
       <label>独立备份口令（至少 8 个字符）<input type="password" autoComplete="off" value={password} onChange={e => {secret(e.target.value);stage('')}}/></label>
       <button disabled={pending || password.length<8} onClick={async () => {
