@@ -2,7 +2,7 @@ import type { ModelInput, ModelSettings } from '../../packages/contracts/model.t
 import type { Mind, Turn } from '../../packages/contracts/mind.ts'
 import {canGreet,privateMessage,invitationReply,personalFact,topicCommand} from '../components/conversation.ts'
 import {summary} from '../components/continuity.ts'
-import { isStyleCue } from '../components/style.ts'
+import { isStyleCue, inheritsSupport, supportIntent } from '../components/style.ts'
 import { feeling } from '../components/mind.ts'
 
 export type ModelConfig=ModelSettings & {key:string}
@@ -44,9 +44,9 @@ export function modelPrompt(m:Mind,turn:Turn,context:string|undefined,config:Mod
   const decline=invitationReply(turn.text)
   const recent=m.turns.slice(-2)
   const repeated=!/多问|继续问|接着问/.test(turn.text) && recent.length===2 && recent.every(t=>!t.local && !t.tool && now>=t.at && now-t.at<20*60000 && /[？?][”」 ]*$/.test(t.reply))
-  const gentle=!!decline || needsSpace(turn.tone) || (turn.tone==='平静' && last && !last.local &&
-    now>=last.at && now-last.at<20*60000 && needsSpace(last.tone) &&
-    !/放松了|好多了|不紧张|不累了|不难过|不担心/.test(turn.text))
+  const support=decline?undefined:supportIntent(m,turn.text,now)
+  const gentle=!!decline || support==='listen' || needsSpace(turn.tone) ||
+    (turn.tone==='平静' && inheritsSupport(last,turn.text,now))
   const messages:Message[]=[{role:'system',content:[
     persona,abilities,
     '接住对方刚说的具体事情，分清猜测和事实。别复述原话或逐句追问。对方想安静时简短收住。',
@@ -56,9 +56,11 @@ export function modelPrompt(m:Mind,turn:Turn,context:string|undefined,config:Mod
     memory && turn.reason==='省略目标的进展'?'本轮没有说明具体目标或科目。关联只是猜测，不要当成事实。需要区分时可简短确认。':'',
     decline?'对方不想继续这个话题，尊重对方的边界，简短收住。':'',
     m.pausedMemory||turn.local?'不要承诺记住本轮内容。':'',
-    decline || repeated && turn.style!=='简短'?'':turn.style==='倾听'?'先听对方说完，少追问，没被请求时不列解决步骤。':
+    support==='listen'?'本轮只倾听，回应对方在意的具体细节，不给建议、不分析原因、不追问。':
+      support==='help'?'对方现在想找办法。直接给一个可行的下一步，贴合对方的限制，别只安慰。':'',
+    decline || (support || repeated) && turn.style!=='简短'?'':turn.style==='倾听'?'先听对方说完，少追问，没被请求时不列解决步骤。':
       turn.style==='简短'?'只用短句。':gentle||turn.volume==='轻'?'':'对方想一起梳理时，可以顺着话题提问。',
-    decline?'':turn.tone==='喜悦'?'可以轻快地接话。':gentle?'先回应眼前的感受，留点空间。除非对方主动求助，不急着给建议。':
+    decline || support?'':turn.tone==='喜悦'?'可以轻快地接话。':gentle?'先回应眼前的感受，留点空间。除非对方主动求助，不急着给建议。':
       state.mood<-.22 || state.arousal<-.35?'语气放缓，给对方留点空间。':
       state.valence>.32?'可以延续刚才轻快的语气。':state.arousal>.38?'抓住当前话题的重点，不急着换话题。':'',
     turn.style==='简短'||turn.volume==='轻'||gentle||repeated?'本轮避免追问。':''

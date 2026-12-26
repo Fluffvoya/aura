@@ -1,5 +1,5 @@
 import type {Mind,Memory} from '../../packages/contracts/mind.ts'
-import {goal,relation,mention,privateMessage,canLearn,canGreet,preferenceTopic,preferenceQuestion,topicKey,negativePreference} from './conversation.ts'
+import {upcoming,goal,relation,mention,privateMessage,canLearn,canGreet,preferenceTopic,preferenceQuestion,topicKey,negativePreference} from './conversation.ts'
 
 import {lifeDetails,lifeProgress,petSpecies} from './life-events.ts'
 
@@ -142,6 +142,7 @@ function progress(m:Mind,item:Memory,value:string,key:string) {
   let s=stripTime(value)
   const explicit=s.startsWith(key)
   if (explicit) s=s.slice(key.length).replace(/^(?:终于|已经|刚刚|刚)/,'')
+  if (explicit && s==='完了' && /^(?:面试|答辩)$/.test(key)) return 'done'
   if (finished.test(s)) {
     if (s==='考完了' && !academic.test(key) || s==='上岸了' && key!=='考研' ||
         s==='面试完了' && key!=='面试' || s==='比完了' && key!=='比赛' ||
@@ -200,13 +201,27 @@ export function progressCorrection(m:Mind,text:string,now:number) {
   return {last,item,value,closed:link.closed,paused:link.paused}
 }
 
+// Memories are stored newest first. Explicit ordinal recall still sees earlier occurrences.
+export function supersededAnnouncements(m:Mind) {
+  const seen=new Set<string>()
+  const superseded=new Set<string>()
+  for (const item of m.memories) {
+    if (!upcoming.test(item.value)) continue
+    if (seen.has(item.value)) superseded.add(item.id)
+    seen.add(item.value)
+  }
+  return superseded
+}
+
 export function continuation(m:Mind,text:string,now:number,context?:string) {
   if (!canLearn(m,text)) return
   const value=text.replace(/[。！! ]+$/,'')
   if (relation(value)||goal(value)) return
   const hits:{item:Memory;closed:boolean;paused?:boolean;inferred?:boolean}[]=[]
+  const superseded=supersededAnnouncements(m)
   let exams=0
   for (const item of m.memories) {
+    if (!context && superseded.has(item.id)) continue
     if (context && item.id!==context || item.closed || privateMessage(item.value)) continue
     const person=item.kind==='关系' && relation(item.value)
     const who=person?mention(value,person):undefined
@@ -220,6 +235,9 @@ export function continuation(m:Mind,text:string,now:number,context?:string) {
     const answering=m.prompt?.source===item.id && m.prompt.text && canGreet(m,now)
     const state=(answering || context) && /^(?:结束了|通过了|没过|过了|取消了)$/.test(value)
       ?'done':progress(m,item,value,key)
+    // A visible question disambiguates a bare completion, never an explicit topic change.
+    if (answering && state==='done' && /^(?:考完了|面试完了|比完了|答辩完了|上岸了)$/.test(stripTime(value)))
+      return {item,closed:true}
     if (item.paused && state==='update') continue
     if (state && !(state==='inferred' && item.declined))
       hits.push({item,closed:state==='done',paused:state==='pause',inferred:state==='inferred'})

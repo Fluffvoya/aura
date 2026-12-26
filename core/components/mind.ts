@@ -4,7 +4,7 @@ import { canonicalRole, householdReference, mention, canGreet, greetingTime, gre
 
 import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
-import {summary,continuation,eventOccurrence,detail,restorePause,samePet,eventWindow,progressCorrection} from './continuity.ts'
+import {supersededAnnouncements,summary,continuation,eventOccurrence,detail,restorePause,samePet,eventWindow,progressCorrection} from './continuity.ts'
 const hour=3600000
 export const freshMind=():Mind=>({
   version:0,turns:[],memories:[],style:'倾听',quietUntil:0,lastPrompt:0
@@ -112,6 +112,13 @@ function associate(m:Mind,text:string) {
   return result
 }
 
+// "Tomorrow" refers to the local day of the introduction, not a later update.
+function repeatedAnnouncement(m:Mind,item:Memory,now:number) {
+  if (!upcoming.test(item.value)) return true
+  const introduced=m.turns.find(t=>t.id===item.id)?.at??item.at
+  return new Date(introduced).toDateString()===new Date(now).toDateString()
+}
+
 function retrieve(m:Mind,text:string,now:number) {
   const role=householdReference(text)
   let named=!!role
@@ -134,7 +141,9 @@ function retrieve(m:Mind,text:string,now:number) {
   const ask=preferenceQuestion(text)
   const topics=ask?[]:lifeCues(text)
   if (topics.length>1) return null
+  const superseded=supersededAnnouncements(m)
   const active=ask?[]:m.memories.filter(item=>{
+    if (superseded.has(item.id)) return false
     const key=!item.closed && item.kind==='经历' && goal(item.value)
     if (key && lifeGoal(item.value) && !recall && (now<item.at || now-item.at>eventWindow)) return false
     return key && (text.includes(key) || topics.includes(key)) &&
@@ -226,7 +235,7 @@ export function prepareTurn(m:Mind,action:Extract<MindAction,{type:'say'}>,now:n
     if (!turn.source && recent && /^(刚才|上一句|我刚才|我刚刚).*(说了什么|说的是什么|说什么)/.test(text))
       turn.source=previous.id
     if (!turn.source && m.prompt?.text && canGreet(m,now) &&
-      /^(?:嗯+|好呀|还好|还行|挺好|挺顺利|很顺利|不太顺利|结束了|通过了|没过|过了|聊聊吧|可以聊聊)[的啊呀呢吧。！! ]*$/.test(text))
+      /^(?:嗯+|好呀|还好|还行|还不错|挺好|有点失落|还没出结果|挺顺利|很顺利|不太顺利|结束了|通过了|没过|过了|聊聊吧|可以聊聊)[的啊呀呢吧]*(?:[，, ]*谢谢(?:你)?(?:关心)?)?[。！! ]*$/.test(text))
       turn.source=m.prompt.source
   }
   return turn
@@ -287,7 +296,7 @@ export function appendTurn(m:Mind,turn:Turn,context?:string) {
     if (x.closed || life && turn.at-x.at>eventWindow) return false
     if (life && x.kind==='经历' && lifeGoal(x.value)===life &&
         (life!=='养宠物' || petSpecies(x.value)===petSpecies(fact.value))) return true
-    if (x.value===fact.value) return true
+    if (x.value===fact.value) return repeatedAnnouncement(m,x,turn.at)
     const prior=person && x.kind==='关系' && relation(x.value)
     return person && prior && person.person===prior.person && canonicalRole(person.role)===canonicalRole(prior.role)
   })
@@ -468,7 +477,8 @@ export function reflect(m:Mind,now:number) {
     m.version++
   }
   if (now-m.lastPrompt<24*hour || !restedSinceChat(m,now) || m.prompt || !greetingTime(m,now)) return
-  const candidates=m.memories.filter(x=>!x.declined && !x.closed && !x.paused && x.kind!=='称呼' && x.kind!=='关系' && !privateMessage(x.value) &&
+  const superseded=supersededAnnouncements(m)
+  const candidates=m.memories.filter(x=>!superseded.has(x.id) && !x.declined && !x.closed && !x.paused && x.kind!=='称呼' && x.kind!=='关系' && !privateMessage(x.value) &&
     (x.greetedThrough===undefined || x.at>x.greetedThrough) &&
     (!goal(x.value) || now-x.at<14*24*hour) &&
     now-x.at>=24*hour&&(!x.asked||now-x.asked>=7*24*hour) &&
