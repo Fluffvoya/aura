@@ -633,3 +633,39 @@ test('background reconciliation never reserves a greeting or changes the chat ve
   assert.equal(after.lastPrompt,now)
   assert.equal(after.memories[0].asked,now)
 })
+
+test('reopening respects a declined topic in progress sent for proactive greetings',async t=>{
+  globalThis.indexedDB=new IDBFactory()
+  let now=start
+  const open=()=>connect('local',undefined,false,()=>now)
+  let a=await open()
+  t.after(()=>a.close())
+  const bodies:string[]=[]
+  t.mock.method(globalThis,'fetch',async(_url:string,opts:RequestInit)=>{
+    bodies.push(String(opts.body))
+    return Response.json({choices:[{message:{content:'收到'}}]})
+  })
+  await a.configureModel({base:'http://localhost/v1',model:'test',history:true,memory:true,contextual:true,enabled:true},0)
+  await a.converse({type:'say',text:'我喜欢散步'},1)
+  now+=60000
+  await a.converse({type:'say',text:'最近在找工作'},2)
+  await a.converse({type:'say',text:'终于收到面试通知了'},3)
+  await a.converse({type:'topicBoundary',text:'以后别主动聊面试了'},4)
+  a.close()
+  a=await open()
+  now+=2*day
+  await a.reconcile()
+  const {mind}=await a.read()
+  assert.equal(mind.memories[0].updates?.length,1)
+  assert.equal(mind.prompt?.source,mind.memories[1].id)
+  await a.followUp(mind.version,new AbortController().signal)
+  assert.match(bodies.at(-1)!,/散步/)
+  assert.doesNotMatch(bodies.at(-1)!,/面试/)
+  await a.converse({type:'topicBoundary',text:'以后可以主动聊面试了'},mind.version)
+  now+=day
+  await a.reconcile()
+  const restored=(await a.read()).mind
+  assert.equal(restored.prompt?.source,mind.memories[0].id)
+  await a.followUp(restored.version,new AbortController().signal)
+  assert.match(bodies.at(-1)!,/面试通知/)
+})

@@ -4,7 +4,7 @@ import { canonicalRole, householdReference, mention, canGreet, greetingTime, gre
 
 import {isStyleCue,resolveStyle,refreshStyle} from './style.ts'
 import {lifeGoal,lifeCues,petSpecies} from './life-events.ts'
-import {continuation,eventOccurrence,detail,restorePause,samePet,eventWindow,progressCorrection} from './continuity.ts'
+import {summary,continuation,eventOccurrence,detail,restorePause,samePet,eventWindow,progressCorrection} from './continuity.ts'
 const hour=3600000
 export const freshMind=():Mind=>({
   version:0,turns:[],memories:[],style:'倾听',quietUntil:0,lastPrompt:0
@@ -87,6 +87,13 @@ function blockedTopics(m:Mind) {
     if (allowed) blocked.delete(boundaryKey(allowed))
   }
   return [...blocked]
+}
+// A named boundary can apply to recent progress without applying to the
+// whole goal. Check only the evidence that would be sent this time.
+export function greetingBlocked(m:Mind,item:Memory,blocked=blockedTopics(m)) {
+  if (!blocked.length) return false
+  const evidence={kind:item.kind,value:summary(m,item)}
+  return blocked.some(topic=>covers(topic,item) || covers(topic,evidence))
 }
 export const associationLimit=128
 function topicGroups(text:string) {
@@ -461,13 +468,16 @@ export function reflect(m:Mind,now:number) {
     m.version++
   }
   if (now-m.lastPrompt<24*hour || !restedSinceChat(m,now) || m.prompt || !greetingTime(m,now)) return
-  const item=m.memories.filter(x=>!x.declined && !x.closed && !x.paused && x.kind!=='称呼' && x.kind!=='关系' && !privateMessage(x.value) &&
+  const candidates=m.memories.filter(x=>!x.declined && !x.closed && !x.paused && x.kind!=='称呼' && x.kind!=='关系' && !privateMessage(x.value) &&
     (x.greetedThrough===undefined || x.at>x.greetedThrough) &&
     (!goal(x.value) || now-x.at<14*24*hour) &&
     now-x.at>=24*hour&&(!x.asked||now-x.asked>=7*24*hour) &&
     (!upcoming.test(x.value) || now-x.at<72*hour && x.asked===undefined))
     .sort((a,b)=>Number(upcoming.test(b.value))-Number(upcoming.test(a.value)) ||
-      b.at-a.at)[0]
+      b.at-a.at)
+  if (!candidates.length) return
+  const blocked=blockedTopics(m)
+  const item=candidates.find(x=>!greetingBlocked(m,x,blocked))
   if (item) {
     m.prompt={source:item.id,at:now}
     m.lastPrompt=item.asked=now
