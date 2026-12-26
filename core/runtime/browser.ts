@@ -129,7 +129,7 @@ export async function connect(profile: Profile, password: string | undefined, se
           const item=s.mind.memories.find(x=>x.id===p.source)
           if (!item || item.closed || item.paused || item.declined || privateMessage(item.value) || greetingBlocked(s.mind,item)) return
           p.attempted=true
-          return {config,value:summary(s.mind,item),id:item.id,instructions:greetingInstructions(s.mind,at)}
+          return {config,value:summary(s.mind,item),id:item.id,instructions:greetingInstructions(s.mind,at,item)}
         })
         if (!claim) return
         const text=await complete(claim.config,[
