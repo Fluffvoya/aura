@@ -1,3 +1,4 @@
+import {haptic} from './util.ts'
 import {ask} from './controls.tsx'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Mind, MindAction } from '../contracts/mind.ts'
@@ -60,17 +61,33 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
   const last=m.turns.at(-1)
   const prompt=canGreet(m,Date.now())?m.prompt?.text:undefined
   const follow=useRef(true)
+  const [away,setAway]=useState(false)
+  function trackPosition(el:HTMLDivElement) {
+    if (!el.clientHeight) return
+    const gap=el.scrollHeight-el.clientHeight-el.scrollTop
+    follow.current=gap<24
+    setAway(gap>Math.min(120,el.clientHeight*.4))
+  }
+  function latest() {
+    const el=log.current
+    if (!el) return
+    follow.current=true
+    el.scrollTop=el.scrollHeight
+    setAway(false)
+  }
   const anchor=useRef<{element:Element;top:number}|null>(null)
   const hasLog=!!last || !!summary || partial!==undefined
   useLayoutEffect(()=>{
     const el=log.current
     if (!el) {
       follow.current=true
+      setAway(false)
       return
     }
     // Keep the latest reply visible as the keyboard or draft changes height.
     const observer=new ResizeObserver(()=>{
       if (follow.current && el.clientHeight) el.scrollTop=el.scrollHeight
+      trackPosition(el)
     })
     observer.observe(el)
     return ()=>observer.disconnect()
@@ -83,6 +100,7 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
     if (before && el.contains(before.element)) {
       el.scrollTop+=before.element.getBoundingClientRect().top-before.top
     } else if (follow.current) el.scrollTop=el.scrollHeight
+    trackPosition(el)
   },[last?.id,last?.resolution,partial,prompt,summary,count])
   function earlier() {
     const first=log.current?.querySelector('article')
@@ -94,10 +112,7 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
     {!hasLog?<div className="welcome"><Presence/>
       <h1>Aura</h1>
     </div>:
-      <div className="stream" ref={log} role="log" aria-label="对话记录" onScroll={e=>{
-        const el=e.currentTarget
-        if (el.clientHeight) follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<24
-      }}>
+      <div className="stream" ref={log} role="log" aria-label="对话记录" onScroll={e=>trackPosition(e.currentTarget)}>
         {count<m.turns.length && <button onClick={earlier}>显示更早的对话</button>}
         {m.turns.slice(-count).map(t=>{
           return <article key={t.id}>
@@ -111,13 +126,22 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
               </div></div>}
           </article>
         })}
-        {prompt && <article className="answer"><Icon name="star"/><div className="reply">{prompt}</div></article>}
+        {prompt && <article>
+          <div className="answer"><Icon name="star"/><div className="reply">{prompt}</div></div>
+          <button className="pause-greetings" disabled={busy} onClick={()=>act({type:'dismiss',permanent:false},()=>{
+            haptic('select')
+            setNotice('主动问候已暂停 24 小时，日程提醒照常。')
+          })}>暂停问候 24 小时</button>
+        </article>}
         {summary && <article className="answer" role="status"><Icon name="star"/><div className="reply">{summary}</div></article>}
         {partial!==undefined && <article className="pending">
           <div className="mine">{input}</div>
           <div className="answer"><Icon name="star"/><div className="reply">{partial||<span className="typing" role="status" aria-label="正在回复"><i/><i/><i/></span>}</div></div>
         </article>}
       </div>}
+    {hasLog && away && <div className="latest-anchor">
+      <button type="button" aria-label="回到最新消息" onClick={latest}><Icon name="send"/></button>
+    </div>}
     {notices}
     <form className="composer" onSubmit={async e=>{
       e.preventDefault()

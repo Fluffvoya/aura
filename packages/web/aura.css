@@ -89,6 +89,14 @@ section,fieldset,.shelf button {border:1px solid var(--line)}
   .welcome h1 {font-size:1.25rem}
   .composer textarea {max-height:1.6em}
 }
+.latest-anchor {position:relative;height:0;flex:none}
+.latest-anchor button {
+  position:absolute;bottom:10px;right:10px;display:grid;place-items:center;
+  width:48px;min-height:48px;padding:0;color:var(--brand);background:var(--paper);
+  border:1px solid var(--line);border-radius:50%;box-shadow:var(--shadow)
+}
+.latest-anchor svg {transform:rotate(180deg)}
+.stream .pause-greetings {min-height:48px;padding:0 10px;margin-left:23px;color:var(--brand);font-size:.88rem}
 article {margin:8px 0 22px}
 .mine {overflow-wrap:anywhere;margin-left:auto;max-width:84%;width:fit-content;padding:12px 18px;background:var(--soft);border-radius:19px 19px 5px 19px;white-space:pre-wrap}
 .answer {margin-top:16px;align-items:flex-start;gap:12px;line-height:1.8;max-width:94%}

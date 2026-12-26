@@ -74,7 +74,9 @@ export function modelPrompt(m:Mind,turn:Turn,context:string|undefined,config:Mod
     // original was forgotten. Classify without learning or mutating the profile.
     const classifier=m.pausedMemory?{...m,pausedMemory:false}:m
     // Only parse turns reachable from the four candidates for this request.
-    const candidates=m.turns.slice(-4)
+    // Don't reintroduce a declined conversation through unrelated earlier replies.
+    const window=m.turns.slice(-4)
+    const candidates=window.slice(window.findLastIndex(t=>!!invitationReply(t.text))+1)
     const needed=new Set(candidates.map(t=>t.id))
     for (let i=m.turns.length-1;i>=0;i--) {
       const t=m.turns[i]
@@ -84,7 +86,7 @@ export function modelPrompt(m:Mind,turn:Turn,context:string|undefined,config:Mod
       if (!needed.has(t.id)) continue
       if (t.local || t.source || t.reason==='已失效' || t.reason==='等待明确确认' ||
           t.history?.some(id=>privateIds.has(id)) ||
-          !privateIds.has(t.id) && !t.tool && (isStyleCue(t.text) || topicCommand(t.text) || personalFact(classifier,t.text))) privateIds.add(t.id)
+          !privateIds.has(t.id) && !t.tool && (isStyleCue(t.text) || topicCommand(t.text) || invitationReply(t.text) || personalFact(classifier,t.text))) privateIds.add(t.id)
     }
     for (const t of candidates) {
       if (privateIds.has(t.id)) continue
