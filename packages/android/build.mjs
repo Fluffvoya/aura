@@ -23,7 +23,12 @@ aapt('compile', '--dir', 'res', '-o', 'dist/res.zip')
 aapt('link', '--debug-mode', '-I', platform, '--manifest', 'AndroidManifest.xml',
   '-o', 'dist/base.apk', 'dist/res.zip')
 run(join(jdk, 'javac'), '-encoding', 'UTF-8', '--release', '8', '-classpath', platform,
-  '-d', 'dist/classes', 'MainActivity.java', 'ReminderReceiver.java')
+  '-d', 'dist/classes', 'MainActivity.java', 'ReminderReceiver.java', 'ReminderPlan.java')
+// Keep the host-side regression tests out of classes.dex.
+run(join(jdk, 'javac'), '-encoding', 'UTF-8', '-classpath', 'dist/classes',
+  '-d', 'dist/tests', 'test/ReminderPlanTest.java')
+java('-cp', ['dist/classes', 'dist/tests'].join(process.platform === 'win32' ? ';' : ':'),
+  'app.aura.companion.ReminderPlanTest')
 run(join(jdk, 'jar'), 'cf', 'dist/classes.jar', '-C', 'dist/classes', '.')
 java('-cp', join(tools, 'lib', 'd8.jar'), 'com.android.tools.r8.D8',
   '--lib', platform, '--min-api', '26', '--output', 'dist', 'dist/classes.jar')

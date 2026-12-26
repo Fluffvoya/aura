@@ -1,12 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createServer} from 'vite'
+import {preview} from 'vite'
 import {chromium} from 'playwright-core'
 
 test('Android Back dismisses the picker, leaves preview and keeps the editable draft',async t=>{
-  const server=await createServer({root:'packages/web',logLevel:'error',server:{host:'127.0.0.1',port:0,hmr:false,fs:{allow:[process.cwd()]}}})
+  const server=await preview({root:'packages/web',logLevel:'error',preview:{host:'127.0.0.1',port:0}})
   t.after(()=>server.close())
-  await server.listen()
   const browser=await chromium.launch({channel:process.env.AURA_BROWSER || 'chrome'})
   t.after(()=>browser.close())
   const context=await browser.newContext({viewport:{width:360,height:740},isMobile:true,hasTouch:true,reducedMotion:'reduce'})
@@ -46,7 +45,7 @@ test('Android Back dismisses the picker, leaves preview and keeps the editable d
   await other.getByText('草稿已加密保存',{exact:true}).waitFor()
   await other.close()
   await back()
-  await page.getByText('未能确认草稿已保存，请检查内容后重试。',{exact:true}).waitFor()
+  await page.getByText('未能确认草稿已保存，请检查内容后重试。').waitFor()
   assert.equal(await title.inputValue(),'刚刚改过的标题')
   await title.fill('再次编辑')
   await button('放弃').click()

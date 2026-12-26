@@ -5,7 +5,7 @@ import android.content.*;
 import android.net.Uri;
 import android.os.Build;
 import org.json.JSONObject;
-import java.util.Map;
+import java.util.*;
 
 public final class ReminderReceiver extends BroadcastReceiver {
     static final String CHANNEL = "calendar";
@@ -46,34 +46,49 @@ public final class ReminderReceiver extends BroadcastReceiver {
     }
 
     // Keep only opaque IDs and timestamps outside the encrypted calendar.
-    static void sync(Context c, JSONObject pending, JSONObject due) {
-        SharedPreferences saved = store(c);
-        SharedPreferences.Editor edit = saved.edit();
-        for (String token : saved.getAll().keySet()) {
-            if (!pending.has(token) && !due.has(token)) {
-                c.getSystemService(AlarmManager.class).cancel(alarm(c, token));
-                c.getSystemService(NotificationManager.class).cancel(token, 1);
-                edit.remove(token);
-            }
-        }
-        java.util.Iterator<String> keys = pending.keys();
+    static boolean sync(Context c, JSONObject pending, JSONObject due, boolean restore) {
+        Map<String, Long> queue = new HashMap<>();
+        Iterator<String> keys = pending.keys();
         while (keys.hasNext()) {
             String token = keys.next();
             long at = pending.optLong(token);
-            if (!token.matches("[0-9a-f-]{36}") || at <= 0 || Math.abs(saved.getLong(token, 0)) == at) continue;
-            schedule(c, token, at);
-            edit.putLong(token, at);
+            if (token.matches("[0-9a-f-]{36}") && at > 0) queue.put(token, at);
         }
+        Set<String> active = new HashSet<>();
+        keys = due.keys();
+        while (keys.hasNext()) active.add(keys.next());
+        return reconcile(c, store(c).getAll(), queue, active, restore);
+    }
+
+    private static boolean reconcile(Context c, Map<String, ?> saved, Map<String, Long> queue,
+                                     Set<String> active, boolean restore) {
+        SharedPreferences.Editor edit = store(c).edit();
+        boolean complete = ReminderPlan.reconcile(saved, queue, active, restore, new ReminderPlan.Actions() {
+            public void cancel(String token) {
+                // Never let a stale broadcast revive a revoked reminder.
+                edit.remove(token);
+                try {
+                    c.getSystemService(AlarmManager.class).cancel(alarm(c, token));
+                } finally {
+                    c.getSystemService(NotificationManager.class).cancel(token, 1);
+                }
+            }
+
+            public void register(String token, long at) {
+                schedule(c, token, at);
+                edit.putLong(token, at);
+            }
+        });
+        // Save successful operations even if another alarm failed.
         edit.apply();
+        return complete;
     }
 
     @Override public void onReceive(Context c, Intent intent) {
         SharedPreferences saved = store(c);
         if (intent.getData() == null) {
-            for (Map.Entry<String, ?> item : saved.getAll().entrySet()) {
-                long at = (Long)item.getValue();
-                if (at > 0) schedule(c, item.getKey(), at);
-            }
+            Map<String, ?> snapshot = saved.getAll();
+            reconcile(c, snapshot, Collections.emptyMap(), snapshot.keySet(), true);
             return;
         }
         String token = intent.getData().getLastPathSegment();

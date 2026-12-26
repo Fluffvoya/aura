@@ -10,7 +10,7 @@ const AssistantPage = lazy(async()=>({default:(await import('./assistant.tsx')).
 const Board = lazy(async()=>({default:(await import('./board.tsx')).Board}))
 const Tools = lazy(async () => ({default:(await import('./tools.tsx')).Tools}))
 import { EventFields } from './editor.tsx'
-import { addDays, dayKey, local, reminderStatus, sendReminderRequest } from './util.ts'
+import { addDays, dayKey, local, android, acceptedReminder, reminderStatus, sendReminderRequest } from './util.ts'
 import { instant, expand, DAY } from '../../core/components/time.ts'
 import type { AuraBridge, Change, Editor, Draft, Management, Entry, Preview, Profile, Snapshot } from '../contracts/calendar.ts'
 const Companion=lazy(async()=>({default:(await import('./companion.tsx')).Companion}))
@@ -25,7 +25,7 @@ import './aura.css'
 import './motion.css'
 import { usePullMenu } from './usePullMenu.ts'
 
-const labels = { pending: '提醒待登记', accepted: '模拟提醒已登记', denied: '仅应用内可见', expired: '提醒时间已过', failed: '提醒登记失败', deferred: '等待空余名额', due: '提醒已到时' }
+const labels = { pending: '提醒待登记', accepted: acceptedReminder, denied: '仅应用内可见', expired: '提醒时间已过', failed: '提醒登记失败', deferred: '等待空余名额', due: '提醒已到时' }
 const errors: Record<string, string> = {
   password:'原口令错误或旧记录已损坏。',
   cancelled:'已停止生成，这一轮未保存。',
@@ -44,8 +44,6 @@ const utilities = {today:'今天', assistant:'项目与资料', calendar:'日历
 const descriptions = {today:'待办、简报与今天的安排',assistant:'收件箱、任务、追踪与周报',calendar:'查看日程、查找空闲时间',plan:'用文字创建或调整日程',reminders:'查看提醒和登记状态',records:'查看日程操作回执',tools:'日历集、文件交换与工具数据备份'}
 const routes = {...primary,...utilities}
 type Route = keyof typeof routes
-
-const android = location.hostname === 'appassets.androidplatform.net'
 
 function useScreenMotion(screen: Route | 'settings' | 'editor') {
   const root = useRef<HTMLElement>(null)
@@ -742,7 +740,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
           focus(entry.id)
           await refresh()
         })}>
-          <span>有一项提醒<small>{d.at !== null && local(d.at).replace('T',' ')} · {android && d.state==='accepted'?'应用内提醒已登记':labels[d.state]}{d.muted && ' · 静默'}</small></span>
+          <span>有一项提醒<small>{d.at !== null && local(d.at).replace('T',' ')} · {labels[d.state]}{d.muted && ' · 静默'}</small></span>
           {d.token && '定位日程 ›'}
         </button>
         {!android && d.token && <button disabled={busy} onClick={() => {

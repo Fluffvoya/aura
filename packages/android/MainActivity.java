@@ -20,7 +20,7 @@ public final class MainActivity extends Activity {
     private WebView web;
     private WebMessagePort exportPort;
     private String pendingAlarm;
-    private boolean calendarReady;
+    private boolean calendarReady, restoreAlarms = true;
     private ValueCallback<Uri[]> chooser;
     private byte[] export;
 
@@ -75,6 +75,8 @@ public final class MainActivity extends Activity {
 
             @Override public void onPageFinished(WebView view, String url) {
                 if (!local(Uri.parse(url))) return;
+                calendarReady = false;
+                restoreAlarms = true;
                 WebMessagePort[] ports = view.createWebMessageChannel();
                 if (exportPort != null) exportPort.close();
                 exportPort = ports[0];
@@ -145,7 +147,16 @@ public final class MainActivity extends Activity {
             switch (request.optString("action")) {
                 case "sync":
                     JSONObject pending = request.getJSONObject("pending");
-                    ReminderReceiver.sync(this, pending, request.getJSONObject("due"));
+                    // Force-stop or exact-alarm revocation can clear alarms while preferences survive.
+                    try {
+                        restoreAlarms = !ReminderReceiver.sync(this, pending, request.getJSONObject("due"), restoreAlarms);
+                    } catch (RuntimeException failure) {
+                        restoreAlarms = true;
+                    }
+                    if (restoreAlarms) {
+                        exportPort.postMessage(new WebMessage("sync-failed"));
+                        notice("部分系统提醒同步失败，请检查系统提醒设置");
+                    }
                     calendarReady = true;
                     openReminder();
                     if (pending.length() > 0 && Build.VERSION.SDK_INT >= 33 &&
