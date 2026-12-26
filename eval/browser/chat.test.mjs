@@ -518,6 +518,7 @@ test('time away from chat cannot spend the single upcoming-event check-in',async
   await click('关闭设置')
   await page.getByText('收到 2',{exact:true}).waitFor()
   assert.match(JSON.stringify(calls[1]),/明天有面试/)
+  assert.match(calls[1].messages[0].content,/原定日期已过/)
   const draft=page.getByLabel('和 Aura 说话')
   await draft.fill('我想先说另一件事')
   await click('暂停问候 24 小时')
