@@ -132,6 +132,8 @@ function retrieve(m:Mind,text:string,now:number) {
   // A reference to another person or a hypothetical situation is not a
   // request to disclose the user's timeline, even when words overlap.
   if (/^(?:听说|据说|如果|假如|要是|比如|假设)|^(?:最近|今天|昨天)?(?:我(?:的)?|一位|一个)?(?:朋友|同事|同学|室友|别人|他|她|小伙伴|姐姐|哥哥|爸爸|妈妈)/.test(text)) return null
+  if (/^(?:我)?(?:帮|替|代)(?:我(?:的)?|一位|一个)?(?:朋友|同事|同学|室友|别人|他|她|小伙伴|姐姐|哥哥|爸爸|妈妈)(?:来)?问/.test(text) ||
+      /(?:用|的)(?:英语|英文|日语|法语|中文)(?:怎么说|怎么写|是什么)[呢呀啊？?。 ]*$/.test(text)) return null
   const explicit=text.match(/^(?:你)?(?:还)?记得我?(.+?)(?:的进展|的事)?(?:吗|么)?[？?。]*$/)
   if (explicit) {
     const occurrence=eventOccurrence(m,explicit[1])
@@ -150,7 +152,9 @@ function retrieve(m:Mind,text:string,now:number) {
       (key!=='养宠物' || samePet(item.value,text))
   })
   if (active.length) return active.length===1?active[0]:null
-  const query=words(text)
+  // Strip generic cues before forming bigrams so even a partial overlap
+  // such as "我正" in two unrelated "我正在准备…" messages cannot match.
+  const query=words(recall?text:text.replace(/正在|准备|上午|下午|早上|晚上|中午|今晚|明早|周末|开始|结束|完成|终于|紧张|失落/g,' '))
   const cues=topicGroups(text)
   const related=cues.length===1?cues[0]:undefined
   const name=asksName.test(text)

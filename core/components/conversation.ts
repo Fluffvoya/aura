@@ -59,6 +59,8 @@ export function topicCommand(text:string) {
 export function invitationReply(text:string) {
   if (/^(?:这件事|这事)?(?:以后)?(?:别|不要)再(?:问|提)了?[。！! ]*$/.test(text) ||
       /(?:再|主动)(?:问|提|聊|跟我聊|和我聊)/.test(text) && !/(?:提醒|提取|提交|提议|提供|提问)/.test(text) && declinedTopic(text)!==undefined) return 'never'
+  // A request to change subjects is temporary unless a lasting boundary was named above.
+  if (/^(?:我|请你?)?(?:今天|现在|暂时|这会儿)?(?:先)?(?:别|不要|不想|不)(?:再)?聊(?!天)[^，,。！!？?\n]{0,32}[。！! ]*$/.test(text)) return 'later'
   if (/^(?:改天吧?|下次吧|先不聊了?|今天不想聊|现在不想聊|我?(?:现在|这会儿)?(?:正?在忙|有点忙|想静静|想安静一下)|先别打扰我|晚点再聊|等会儿再聊)(?:了|呢|吧)?[。！! ]*$/.test(text)) return 'later'
 }
 // Temporary pauses end on the device's local calendar. Persist the instant
