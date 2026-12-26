@@ -27,18 +27,24 @@ export function styleRequest(text:string):Style|undefined {
   if (/^(?:先听我说|不要急着给建议|我难过时只想有人听|听我说|只听我说|别一直问我|别老问我|别追问了|少问点|陪我聊聊就好)$/.test(s)) return '倾听'
   if (/^(?:多问我一点|多问点|多问我几个问题|陪我一起分析|帮我梳理一下)$/.test(s)) return '探索'
 }
+// In "问我面试的事", 我 is the recipient. Keep possessives such as 我妈妈 intact.
+function boundarySubject(verb:string,raw:string) {
+  let topic=raw.trim().replace(/(?:这件事|这事|这个话题|的事情|的事)$/,'').trim()
+  if (verb==='问') topic=topic.replace(/^我(?:关于|(?=面试|考试|比赛|答辩|找工作|求职|考研|高考|搬家|健身))/,'')
+  return /^(?:这个|这些|它|我)$/.test(topic)?'':topic
+}
 // A refusal can refer to a named topic, or to the conversation already in progress.
 export function declinedTopic(text:string) {
-  const match=text.trim().match(/^(?:请|麻烦你|你)?(?:以后|今后)?(?:都)?(?:别|不要)(?:再)?(?:主动)?(?:问起|提起|聊起|问|提|聊)([^，,。！!？?\n]{0,32}?)(?:了|吧)?[。！! ]*$/)
+  const match=text.trim().match(/^(?:请你?|麻烦你|你)?(?:以后|今后)?(?:都)?(?:别|不要)(?:再)?(?:主动)?(问起|提起|聊起|跟我聊|和我聊|问|提|聊)([^，,。！!？?\n]{0,32}?)(?:了|吧)?[。！! ]*$/)
   if (!match) return
-  const topic=match[1].replace(/(?:这件事|这事|这个话题|的事)$/,'').trim()
-  return /^(?:这个|这些|它|我)$/.test(topic)?'':topic
+  return boundarySubject(match[1],match[2])
 }
 export function allowedTopic(text:string) {
   if (/主动(?:提醒|提取|提交|提议|提供|提问)/.test(text)) return
-  const topic=text.trim().match(/^(?:以后|今后|现在)(?:你)?可以(?:再)?主动(?:问起|提起|聊起|问|提|聊)([^，,。！!？?\n]{1,32}?)了[。！! ]*$/)?.[1]
-  if (topic && !/^(这个|这些|它|我|所有|全部)$|[吗呢]/.test(topic))
-    return topic.replace(/(?:这件事|这事|这个话题|的事)$/,'')
+  const match=text.trim().match(/^(?:以后|今后|现在)(?:你)?可以(?:再)?主动(问起|提起|聊起|跟我聊|和我聊|问|提|聊)([^，,。！!？?\n]{1,32}?)了[。！! ]*$/)
+  if (!match) return
+  const topic=boundarySubject(match[1],match[2])
+  if (topic && !/^(所有|全部)$|[吗呢]/.test(topic)) return topic
 }
 // Only a named instruction is self-contained. "This" still needs the
 // conversation or the visible greeting to identify its subject.
@@ -52,7 +58,7 @@ export function topicCommand(text:string) {
 }
 export function invitationReply(text:string) {
   if (/^(?:这件事|这事)?(?:以后)?(?:别|不要)再(?:问|提)了?[。！! ]*$/.test(text) ||
-      /(?:再|主动)(?:问|提|聊)/.test(text) && !/(?:提醒|提取|提交|提议|提供|提问)/.test(text) && declinedTopic(text)!==undefined) return 'never'
+      /(?:再|主动)(?:问|提|聊|跟我聊|和我聊)/.test(text) && !/(?:提醒|提取|提交|提议|提供|提问)/.test(text) && declinedTopic(text)!==undefined) return 'never'
   if (/^(?:改天吧?|下次吧|先不聊了?|今天不想聊|现在不想聊|我?(?:现在|这会儿)?(?:正?在忙|有点忙|想静静|想安静一下)|先别打扰我|晚点再聊|等会儿再聊)(?:了|呢|吧)?[。！! ]*$/.test(text)) return 'later'
 }
 // Temporary pauses end on the device's local calendar. Persist the instant
