@@ -40,6 +40,9 @@ function lanes(list: ReturnType<typeof agenda>) {
 }
 const blank: Filter = {text:'',from:'',to:'',calendar:''}
 export function Board({day,select,data,today,begin,create,move,manage,highlight}: Props) {
+  useEffect(()=>{
+    if (highlight) document.querySelector('.entry[aria-current]')?.scrollIntoView({block:'center'})
+  },[highlight,+day])
   const [view,set] = useState('月')
   const [filter,search] = useState(blank)
   const [panel,show] = useState('')

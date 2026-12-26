@@ -1,3 +1,4 @@
+import {ask} from './controls.tsx'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Mind, MindAction } from '../contracts/mind.ts'
 import { Icon, Presence } from './presence.tsx'
@@ -96,13 +97,13 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
         })}
         {prompt && <article className="answer"><Icon name="star"/><div className="reply">{prompt}</div></article>}
         {summary && <article className="answer" role="status"><Icon name="star"/><div className="reply">{summary}</div></article>}
-        {partial!==undefined && <article>
+        {partial!==undefined && <article className="pending">
           <div className="mine">{input}</div>
-          <div className="answer"><Icon name="star"/><div className="reply">{partial||'…'}</div></div>
+          <div className="answer"><Icon name="star"/><div className="reply">{partial||<span className="typing" role="status" aria-label="正在回复"><i/><i/><i/></span>}</div></div>
         </article>}
       </div>}
     {notices}
-    <form className="composer" onSubmit={e=>{
+    <form className="composer" onSubmit={async e=>{
       e.preventDefault()
       if (!input.trim()||busy) return
       if (topicCommand(input)) {
@@ -126,7 +127,7 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
       const change=progressCorrection(m,input,Date.now())
       if (change) {
         if (!change.last) return setNotice(change.error)
-        if (window.confirm('将“'+change.last.text+'”修正为“'+change.value+'”？旧回复会移除。原话保留在本机，已外发的内容无法撤回。')) {
+        if (await ask('将“'+change.last.text+'”修正为“'+change.value+'”？旧回复会移除。原话保留在本机，已外发的内容无法撤回。')) {
           act({type:'correctProgress',id:change.last.id,text:input},()=>update(''))
         }
         return
@@ -137,7 +138,7 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
         const {item}=request
         const start=m.turns.find(t=>t.id===item.id)
         const when=start && item.kind==='经历'?new Date(start.at).toLocaleString('zh-CN')+' 提到的':''
-        if (window.confirm('从本机永久删除'+when+'“'+item.value+'”的原始对话和 '+(item.updates?.length??0)+' 条关联进展？相关回复会失效。已发送给模型的内容无法撤回。')) {
+        if (await ask('从本机永久删除'+when+'“'+item.value+'”的原始对话和 '+(item.updates?.length??0)+' 条关联进展？相关回复会失效。已发送给模型的内容无法撤回。')) {
           act({type:'forget',id:item.id},()=>{
             update('')
             setNotice('已从本机删除这条记忆及关联进展。')

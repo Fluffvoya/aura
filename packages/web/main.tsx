@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import {ask} from './controls.tsx'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { fields as clean } from '../../core/components/calendar.ts'
 import { eveningPlans, propose } from '../../core/components/dialogue.ts'
@@ -9,7 +10,7 @@ const AssistantPage = lazy(async()=>({default:(await import('./assistant.tsx')).
 const Board = lazy(async()=>({default:(await import('./board.tsx')).Board}))
 const Tools = lazy(async () => ({default:(await import('./tools.tsx')).Tools}))
 import { EventFields } from './editor.tsx'
-import { addDays, dayKey, local } from './util.ts'
+import { addDays, dayKey, local, reminderStatus, sendReminderRequest } from './util.ts'
 import { instant, expand, DAY } from '../../core/components/time.ts'
 import type { AuraBridge, Change, Editor, Draft, Management, Entry, Preview, Profile, Snapshot } from '../contracts/calendar.ts'
 const Companion=lazy(async()=>({default:(await import('./companion.tsx')).Companion}))
@@ -21,6 +22,8 @@ import { Icon } from './presence.tsx'
 import type { MindAction } from '../contracts/mind.ts'
 import './style.css'
 import './aura.css'
+import './motion.css'
+import { usePullMenu } from './usePullMenu.ts'
 
 const labels = { pending: '提醒待登记', accepted: '模拟提醒已登记', denied: '仅应用内可见', expired: '提醒时间已过', failed: '提醒登记失败', deferred: '等待空余名额', due: '提醒已到时' }
 const errors: Record<string, string> = {
@@ -38,9 +41,41 @@ const errors: Record<string, string> = {
 
 const primary = {chat:'对话', toolbox:'工具'}
 const utilities = {today:'今天', assistant:'项目与资料', calendar:'日历', plan:'安排时间', reminders:'提醒', records:'操作记录', tools:'管理与备份'}
-const descriptions = {today:'待办、简报与今天的安排',assistant:'收件箱、任务、追踪与周报',calendar:'查看日程、查找空闲时间',plan:'用文字创建或调整日程',reminders:'到点提醒与模拟登记',records:'查看日程操作回执',tools:'日历集、文件交换与工具数据备份'}
+const descriptions = {today:'待办、简报与今天的安排',assistant:'收件箱、任务、追踪与周报',calendar:'查看日程、查找空闲时间',plan:'用文字创建或调整日程',reminders:'查看提醒和登记状态',records:'查看日程操作回执',tools:'日历集、文件交换与工具数据备份'}
 const routes = {...primary,...utilities}
 type Route = keyof typeof routes
+
+const android = location.hostname === 'appassets.androidplatform.net'
+
+function useScreenMotion(screen: Route | 'settings' | 'editor') {
+  const root = useRef<HTMLElement>(null)
+  const previous = useRef(screen)
+  useLayoutEffect(() => {
+    const from = previous.current
+    previous.current = screen
+    if (from === screen || !root.current) return
+    root.current.parentElement?.scrollTo(0, 0)
+    if (from==='chat' || root.current.parentElement?.hasAttribute('data-swiping')) return
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const level = (key: typeof screen) => {
+      switch (key) {
+        case 'chat': return 0
+        case 'settings': return 1
+        case 'toolbox': return 2
+        case 'editor': return 4
+        default: return 3
+      }
+    }
+    const start = level(screen) < level(from) ? 'translateX(-18px)' : 'translateX(26px)'
+    const panels = root.current.querySelectorAll(':scope > .menu-pages')
+    const animations = Array.from(panels, panel => panel.animate(
+      [{opacity:0, transform:start}, {opacity:1, transform:'none'}],
+      {duration:280, easing:'cubic-bezier(.2,0,0,1)'}
+    ))
+    return () => animations.forEach(animation => animation.cancel())
+  }, [screen])
+  return root
+}
 
 export function Aura({ profile, switchTo, bridge, legacy }: {
   profile: Profile; switchTo: (p: Profile,password?:string) => Promise<void>; bridge: AuraBridge; legacy:('A'|'B')[]
@@ -104,6 +139,65 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
   const [error, warn] = useState('')
   const [notice, notify] = useState('')
   const [settings, configure] = useState(false)
+  const [status, setStatus] = useState(reminderStatus)
+  const [,importance,exact] = status.split('/')
+  useEffect(()=>{
+    if (!android || profile !== 'local' || !data) return
+    const pending:Record<string,number> = {}
+    const due:Record<string,boolean> = {}
+    if (data.allowed && !data.toolsPaused) {
+      for (const d of Object.values(data.deliveries)) {
+        if (!d.token || d.muted) continue
+        if (d.state==='accepted' && d.at) pending[d.token]=d.at
+        if (d.state==='due') due[d.token]=true
+      }
+    }
+    sendReminderRequest({action:'sync',pending,due})
+  },[data,profile])
+  useEffect(()=>{
+    if (!android) return
+    setStatus(reminderStatus)
+    function receive(event:Event) {
+      const message = (event as CustomEvent<string>).detail
+      if (message.startsWith('status/')) setStatus(message)
+      if (!message.startsWith('alarm/')) return
+      if (draft || busy || profile!=='local') {
+        warn('请先完成当前操作，再从本地档案的提醒中查看。')
+        return
+      }
+      void perform(async()=>{
+        await refresh()
+        const item = await bridge.resolveNotification(message.slice(6))
+        go('calendar')
+        if (!item) return warn('提醒已失效。')
+        select(addDays(new Date(item.start),0))
+        focus(item.id)
+      })
+    }
+    window.addEventListener('aura-reminder',receive)
+    return ()=>window.removeEventListener('aura-reminder',receive)
+  },[bridge,profile,draft,busy])
+  const menuOpen=settings || route!=='chat' || !!draft
+  const menu=usePullMenu({open:menuOpen,disabled:busy || !!draft,
+    page:settings?'settings':route==='toolbox'?'toolbox':'detail',
+    switchPage:page=>page==='settings'?go('chat',true):go('toolbox'),
+    show:()=>configure(true),hide:()=>go('chat')})
+  useEffect(() => {
+    function back(event: Event) {
+      const dialog=document.querySelector('dialog[open]')
+      if (dialog) {
+        event.preventDefault()
+        dialog.dispatchEvent(new Event('cancel',{cancelable:true}))
+        return
+      }
+      if (!settings && route === 'chat') return
+      event.preventDefault()
+      if (settings || route==='toolbox') menu.close()
+      else go('toolbox')
+    }
+    window.addEventListener('aura-back', back)
+    return () => window.removeEventListener('aura-back', back)
+  }, [settings, route])
   useEffect(() => {
     if (!data || draft?.action !== 'edit') return
     const current = data.events.find(e => e.id === draft.id)
@@ -284,7 +378,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
       if (tool.kind==='task') await bridge.confirmTask(turn.id,data.mind.version)
       else if (tool.kind==='schedule') {
         const p=await bridge.prepare({action:'create',draft:tool.draft},turn.id)
-        if (p.conflicts.length&&!window.confirm('时间冲突，仍要保存吗？\n'+p.conflicts.map(e=>
+        if (p.conflicts.length&&!await ask('时间冲突，仍要保存吗？\n'+p.conflicts.map(e=>
           local(e.start).replace('T',' ')+' '+(e.details?.private?'私密日程':e.title)).join('\n'))) return
         await bridge.commit({operationId:p.operationId,previewId:p.previewId})
         await bridge.reconcile({allowGreeting:false})
@@ -390,25 +484,37 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
   const fields = preview
     ? preview.change.action === 'remove' ? preview.original : preview.change.draft
     : draft?.draft
-  const due=data && route==='toolbox'?dueTasks(data,Date.now()):[]
+  const due=data && (route==='toolbox' || menu.preview==='toolbox')?dueTasks(data,Date.now()):[]
   const core=route==='chat'
   const utility=Object.hasOwn(utilities,route)
-  const menuOpen=settings || route!=='chat'
-  return <main className={draft||utility?'workspace':'home'}>
+  const root = useScreenMotion(draft ? 'editor' : settings ? 'settings' : route)
+  return <div ref={menu.shell}>
+    <main className="home" inert={menuOpen}>
+      <header><strong><Icon name="star"/>Aura</strong>
+        {profile!=='local' && <span>旧版记录</span>}
+        <button aria-label="导航与档案设置" aria-expanded={menuOpen}
+          onClick={()=>configure(true)} disabled={busy}><span>•••</span></button>
+      </header>
+      {core && !settings && error && <aside role="alert">{error}</aside>}
+      {data && <div className="companion-page"><Suspense fallback={<p>正在打开对话…</p>}><Companion onComposing={setComposing} data={data} save={saveTool} notices={<Notices data={data} busy={busy} manage={manage}/>} partial={partial} stop={stop} act={converse} busy={busy}/></Suspense></div>}
+    </main>
+    {menuOpen && <div ref={menu.layer} className="menu-layer">
+    <main ref={root} className={draft||utility?'workspace':'home'}>
     <header><strong><Icon name="star"/>Aura</strong>
-      {!draft && menuOpen && <nav aria-label="设置导航">{(Object.keys(primary) as (keyof typeof primary)[]).map(key=>
+      {!draft && <nav aria-label="设置导航">{(Object.keys(primary) as (keyof typeof primary)[]).map(key=>
         <button key={key} aria-current={route===key || (key==='toolbox'&&utility)?'page':undefined}
           onClick={()=>{if (route!==key) go(key,key==='chat')}}><Icon name={key}/>{primary[key]}</button>)}</nav>}
       {profile!=='local' && <span>旧版记录</span>}
-      {!draft && <button aria-label={menuOpen?'关闭设置':'导航与档案设置'} aria-expanded={menuOpen}
-        onClick={()=>menuOpen?go('chat'):configure(true)} disabled={busy}>{menuOpen?'×':'•••'}</button>}
+      {!draft && <button aria-label="关闭设置" onClick={menu.close} disabled={busy}><span>×</span></button>}
     </header>
-    {settings && data && !draft && <div className="space">
+    <div className="menu-pages">
+    {(settings || menu.preview==='settings') && <div className={settings?'menu-page settings-page':'peek'} inert={!settings}>
+    {data && !draft && <div className="space">
       <Suspense fallback={<p>正在打开模型设置…</p>}>
         <ModelSettings bridge={bridge} model={data.model} version={data.mind.version} refresh={refreshMind}/>
       </Suspense>
-      <button disabled={busy || !data.mind.turns.length} onClick={()=>{
-        if (window.confirm('永久清除当前档案的全部对话和相关本地记录？工具数据将保留。')) converse({type:'clear'})
+      <button disabled={busy || !data.mind.turns.length} onClick={async()=>{
+        if (await ask('永久清除当前档案的全部对话和相关本地记录？工具数据将保留。')) converse({type:'clear'})
       }}>清除对话记录</button>
       {profile==='local' && !!legacy.length && <details><summary>打开旧版记录</summary>
         <p>旧版记录独立保存。切到后台会重新锁定旧记录并返回当前对话。</p>
@@ -424,16 +530,22 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
       </details>}
       {profile!=='local' && <button disabled={busy} onClick={()=>void perform(()=>switchTo('local'))}>锁定旧记录并返回</button>}
     </div>}
-    {settings && <section>
+    <section>
       <h2>本地与提醒</h2>
-      <label>模拟平台<select value={data?.platform ?? 'Android'} disabled={busy || !data}
+      {!android && <label>模拟平台<select value={data?.platform ?? 'Android'} disabled={busy || !data}
         onChange={e => { const value = e.target.value === 'iOS' ? 'iOS' : 'Android'
           void perform(async () => { await bridge.platform(value); await refresh() }) }}>
         <option>Android</option><option>iOS</option>
-      </select></label>
+      </select></label>}
       <label><input type="checkbox" checked={!!data?.allowed} disabled={!data || busy}
-        onChange={e => {const value = e.target.checked; void perform(async () => {await bridge.permission(value); await refresh()})}}/>允许模拟通知</label>
-      {typeof Notification!=='undefined' && <label><input type="checkbox" checked={!!data?.desktop && Notification.permission==='granted'}
+        onChange={e => {const value = e.target.checked; void perform(async () => {await bridge.permission(value); await refresh()})}}/>{android?'启用日程提醒':'允许模拟通知'}</label>
+      {android && profile==='local' && <div className="actions">
+        <button onClick={()=>sendReminderRequest({action:'notifications'})}>
+          系统通知 · {!status?'检查中':!Number(importance)?'未开启':Number(importance)<4?'请开启横幅':'已开启'}
+        </button>
+        {exact==='false' && <button onClick={()=>sendReminderRequest({action:'exact'})}>允许准时提醒</button>}
+      </div>}
+      {!android && typeof Notification!=='undefined' && <label><input type="checkbox" checked={!!data?.desktop && Notification.permission==='granted'}
         disabled={busy||!data||!data.allowed} onChange={e=>{
           const enabled=e.target.checked
           void perform(async()=>{
@@ -445,19 +557,22 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
             await refresh()
           })
         }}/> 同时发送浏览器通知（需保持页面运行，后台可能延迟）</label>}
-      <p>{profile==='local'?'使用此浏览器的人可以直接查看聊天记录。':'当前打开的是旧版加密记录。'}浏览器通知只显示通用提示，关闭页面后无法唤醒。</p>
-    </section>}
+      <p>{profile==='local'?(android?'能打开此应用的人可以查看聊天记录。':'使用此浏览器的人可以直接查看聊天记录。'):'当前打开的是旧版加密记录。'}
+        {android ? (profile!=='local'?'旧版档案仅支持应用内提醒。':exact==='false'?'未允许准时提醒，系统通知可能延迟。':'横幅和声音由系统通知设置控制。') : '浏览器通知只显示通用提示，关闭页面后无法唤醒。'}</p>
+    </section>
+    </div>}
     {!draft && utility && data?.toolsPaused && <p>工具自动运行已暂停，可在工具页恢复。</p>}
     {!draft && utility && <div className="crumb">
-      <button onClick={()=>go('toolbox')}><Icon name="back"/>工具</button> / {routes[route]}
+      <button onClick={()=>go('toolbox')}><Icon name="back"/>工具</button><b>{routes[route]}</b>
     </div>}
-    {core && error && <aside role="alert">{error}</aside>}
-    {data && <div className="companion-page" hidden={settings || !core || !!draft}><Suspense fallback={<p>正在打开对话…</p>}><Companion onComposing={setComposing} data={data} save={saveTool} notices={<Notices data={data} busy={busy} manage={manage}/>} partial={partial} stop={stop} act={converse} busy={busy}/></Suspense></div>}
-    {!draft && route==='toolbox' && <div className="space">
+    {settings && error && <aside role="alert">{error}</aside>}
+    {!draft && (route==='toolbox' || menu.preview==='toolbox') &&
+    <div className={route==='toolbox'?'menu-page':'peek'} inert={route!=='toolbox'}>
+    <div className="space">
       <h1>工具</h1><p>工具资料与私人对话分开保存。</p>
-      {data && <label><input type="checkbox" checked={!data.toolsPaused} disabled={busy} onChange={e=>{
+      {data && <label><input type="checkbox" checked={!data.toolsPaused} disabled={busy} onChange={async e=>{
         const paused=!e.target.checked
-        if (paused && !window.confirm('暂停工具自动运行？将停止自动检查网页、生成周报和登记提醒，保留工具数据。')) return
+        if (paused && !await ask('暂停工具自动运行？将停止自动检查网页、生成周报和登记提醒，保留工具数据。')) return
         void perform(async()=>{
           await bridge.pauseTools(paused)
           const channel=new BroadcastChannel('aura-'+profile)
@@ -474,7 +589,8 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
         mark('已恢复草稿，请重新预览')
       }}>继续上次的日程草稿</button>}
       <div className="shelf">{(Object.keys(utilities) as (keyof typeof utilities)[]).map(key=>
-        <button key={key} onClick={()=>go(key)}><b>{utilities[key]}</b><small>{descriptions[key]}</small></button>)}</div>
+        <button key={key} onClick={()=>go(key)}><Icon name={key}/><b>{utilities[key]}</b><small>{descriptions[key]}</small></button>)}</div>
+    </div>
     </div>}
     {!draft && !core && <div className="feedback"><span role="status">{notice}</span>
       {data?.undo && <button disabled={busy} onClick={() => manage({type:'undo'})}>撤销日历操作</button>}</div>}
@@ -606,10 +722,10 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
           focus(entry.id)
           await refresh()
         })}>
-          <span>有一项提醒<small>{d.at !== null && local(d.at).replace('T',' ')} · {labels[d.state]}{d.muted && ' · 静默'}</small></span>
+          <span>有一项提醒<small>{d.at !== null && local(d.at).replace('T',' ')} · {android && d.state==='accepted'?'应用内提醒已登记':labels[d.state]}{d.muted && ' · 静默'}</small></span>
           {d.token && '定位日程 ›'}
         </button>
-        {d.token && <button disabled={busy} onClick={() => {
+        {!android && d.token && <button disabled={busy} onClick={() => {
           history.replaceState(null, '', '#alarm/' + d.token)
           location.reload()
         }}>模拟冷启动</button>}
@@ -652,6 +768,9 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
       </div>
     </form>}
     {!core && error && <aside role="alert">{error} <button disabled={busy} onClick={() => void perform(refresh)}>刷新议程</button></aside>}
-    {!core && <footer>本地档案 · {data ? '模拟通知' + (data.allowed ? '已开启' : '未开启') : '正在读取设置'}</footer>}
-  </main>
+    {!android && !core && <footer>本地档案 · {data ? '模拟通知' + (data.allowed ? '已开启' : '未开启') : '正在读取设置'}</footer>}
+    </div>
+    </main>
+    </div>}
+  </div>
 }

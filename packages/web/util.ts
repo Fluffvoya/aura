@@ -4,7 +4,38 @@ export const date = (key: string) => new Date(key+'T00:00')
 export const addDays = (d: Date, n: number) => new Date(d.getFullYear(),d.getMonth(),d.getDate()+n)
 export const clock = (t: number) => pad(new Date(t).getHours())+':'+pad(new Date(t).getMinutes())
 export const local = (t: number) => dayKey(new Date(t))+'T'+clock(t)
+let exportPort: MessagePort | undefined
+let latestSchedule: string | undefined
+export let reminderStatus = ''
+export function sendReminderRequest(request: {action:'sync', pending:Record<string,number>, due:Record<string,boolean>} | {action:'notifications'|'exact'}) {
+  const message = JSON.stringify(request)
+  if (request.action === 'sync') {
+    if (latestSchedule === message) return
+    latestSchedule = message
+  }
+  exportPort?.postMessage(message)
+}
+if (typeof window !== 'undefined' && location.origin === 'https://appassets.androidplatform.net') {
+  window.addEventListener('message', event => {
+    if (event.data === 'aura-export' && !event.source && event.ports.length === 1) {
+      exportPort = event.ports[0]
+      exportPort.onmessage = ({data}) => {
+        if (data.startsWith('status/')) reminderStatus = data
+        window.dispatchEvent(new CustomEvent('aura-reminder',{detail:data}))
+      }
+      if (latestSchedule) exportPort.postMessage(latestSchedule)
+    }
+  })
+}
 export function download(name: string, content: BlobPart, type = 'application/octet-stream') {
+  if (exportPort) {
+    const reader = new FileReader()
+    reader.onload = () => exportPort?.postMessage(JSON.stringify({
+      name, data: String(reader.result).split(',')[1]
+    }))
+    reader.readAsDataURL(new Blob([content]))
+    return
+  }
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([content],{type}))
   a.download = name

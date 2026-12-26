@@ -1,3 +1,4 @@
+import {ask} from './controls.tsx'
 import { useState } from 'react'
 import type { CalendarBridge, CalendarSet, Entry, Management, Snapshot } from '../contracts/calendar.ts'
 import { defaultCalendar } from '../../core/components/time.ts'
@@ -55,8 +56,8 @@ export function Tools({data,manage,bridge}:{data:Snapshot;manage:(c:Management)=
         <button className="primary">保存日历</button><button type="button" onClick={() => set(undefined)}>放弃</button>
         {edit.id !== 'main' && data.calendars.some(c => c.id===edit.id) && <>
           <label>合并到<select value={merge} onChange={e => target(e.target.value)}>{data.calendars.filter(c => c.id !== edit.id).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-          <button type="button" onClick={() => {
-            if (confirm('将全部日程移入所选日历，删除原日历？')) save(data.calendars.filter(c => c.id!==edit.id),merge)
+          <button type="button" onClick={async () => {
+            if (await ask('将全部日程移入所选日历，删除原日历？')) save(data.calendars.filter(c => c.id!==edit.id),merge)
           }}>合并并删除原日历</button></>}
       </form>}
     </section>
@@ -109,7 +110,7 @@ export function Tools({data,manage,bridge}:{data:Snapshot;manage:(c:Management)=
         } catch {notify('校验失败，请核对档案、口令和文件完整性。原数据未变。')} finally {wait(false)}
       }}/></label>
       {restore && <><label><input type="checkbox" checked={alarms} onChange={() => toggle(!alarms)}/>按当前权限重新登记提醒</label>
-        <button onClick={() => {if (confirm('按校验结果覆盖当前档案？此操作不能撤销。')) manage({type:'backup',payload:restore,password,reminders:alarms,assistantVersion:version})}}>确认覆盖恢复</button></>}
+        <button onClick={async () => {if (await ask('按校验结果覆盖当前档案？此操作不能撤销。')) manage({type:'backup',payload:restore,password,reminders:alarms,assistantVersion:version})}}>确认覆盖恢复</button></>}
     </section>
     {message && <aside role="status">{message}</aside>}
     <section><h2>回收站</h2>

@@ -18,9 +18,9 @@ header,.row,strong,.entry { display:flex;align-items:center;gap:10px }
 header { margin-bottom:30px }
 strong { font-size:1.45rem;margin-right:auto }
 button,.picker { cursor:pointer;color:inherit;background:transparent;border:0;border-radius:15px;font:inherit;min-height:48px;padding:0 12px }
-button:hover,.picker:hover { background:color-mix(in srgb,var(--brand) 10%,transparent) }
+@media (hover:hover) {button:hover,.picker:hover { background:color-mix(in srgb,var(--brand) 10%,transparent) }}
 button:disabled { opacity:.65;cursor:default }
-header button { width:48px;border-radius:50%;background:var(--paper);color:var(--brand);font-weight:bold }
+header>button { width:48px;border-radius:50%;background:var(--paper);color:var(--brand);font-weight:bold }
 header span,small,p,footer,.picker { color:var(--muted);font-size:.875rem }
 h1,h2 { margin:12px auto 12px 0 }
 h1 { font-size:2rem }
@@ -35,7 +35,7 @@ h2 { font-size:1.15rem }
 .primary,.week [aria-pressed=true],.primary:hover { background:var(--brand);color:white }
 .week [aria-pressed=true] small { color:white }
 .primary { flex:1;min-height:54px;font-weight:600;padding:0 14px }
-main>.primary { width:100%;margin-top:22px }
+main>.primary,.menu-pages>.primary { width:100%;margin-top:22px }
 .picker { position:relative;display:grid;align-items:center;overflow:hidden }
 .picker input { position:absolute;inset:0;opacity:0;cursor:pointer }
 .picker input::-webkit-calendar-picker-indicator { position:absolute;inset:0;width:100%;height:100% }
