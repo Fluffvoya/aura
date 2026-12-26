@@ -147,6 +147,44 @@ test('styled calendar controls commit values and Android back only dismisses the
   assert.equal(await start.inputValue(),'08:17')
 })
 
+test('dragging the sheet handle cancels edits without changing the calendar',async t=>{
+  const {page}=await openChat(t)
+  const tap=name=>page.getByRole('button',{name,exact:true}).tap()
+  await tap('导航与档案设置')
+  await tap('工具')
+  await page.locator('.shelf button').filter({hasText:'查找空闲时间'}).tap()
+  const jump=page.getByLabel('跳转日期')
+  const original=await jump.inputValue()
+  await jump.tap()
+  const sheet=page.locator('dialog[open]')
+  await sheet.getByRole('button',{name:original.endsWith('-12')?'13':'12',exact:true}).tap()
+  const session=await page.context().newCDPSession(page)
+  async function pull(distance,release='touchEnd') {
+    await sheet.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)))
+    const {y}=await sheet.locator('.sheet-title').boundingBox()
+    const touch=(type,dy)=>session.send('Input.dispatchTouchEvent',{
+      type,touchPoints:dy===undefined?[]:[{x:160,y:y+14+dy}]
+    })
+    await touch('touchStart',0)
+    await touch('touchMove',distance)
+    await page.waitForFunction(d=>Math.abs(parseFloat(document.querySelector('.sheet').style.getPropertyValue('--pull'))-d)<1,distance)
+    await touch(release)
+  }
+  await pull(24)
+  await page.waitForFunction(()=>!document.querySelector('.sheet').style.getPropertyValue('--pull'))
+  await pull(152,'touchCancel')
+  await page.waitForFunction(()=>!document.querySelector('.sheet').style.getPropertyValue('--pull'))
+  await pull(152)
+  await sheet.waitFor({state:'detached'})
+  assert.equal(await jump.inputValue(),original)
+  assert.match(page.url(),/#calendar$/)
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await jump.tap()
+  await pull(152)
+  await sheet.waitFor({state:'detached'})
+  assert.equal(await jump.inputValue(),original)
+})
+
 test('weekly report keeps all four assistant tabs accessible',async t=>{
   const {page}=await openChat(t)
   await page.getByRole('button',{name:'导航与档案设置'}).tap()

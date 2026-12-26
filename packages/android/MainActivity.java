@@ -8,7 +8,12 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Base64;
+import android.view.HapticFeedbackConstants;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.*;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.FrameLayout;
 import java.io.*;
 import org.json.JSONObject;
@@ -18,6 +23,8 @@ public final class MainActivity extends Activity {
     private static final Uri ORIGIN = Uri.parse("https://" + HOST);
     private static final int OPEN = 1, SAVE = 2;
     private WebView web;
+    private Runnable unregisterBack;
+    private boolean backPending;
     private WebMessagePort exportPort;
     private String pendingAlarm;
     private boolean calendarReady, restoreAlarms = true;
@@ -34,20 +41,35 @@ public final class MainActivity extends Activity {
         web.setHorizontalScrollBarEnabled(false);
         web.setVerticalScrollBarEnabled(false);
         web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
-        getWindow().getDecorView().setSystemUiVisibility(
-            android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR |
-            android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        getWindow().setStatusBarColor(0xfffaf7f1);
-        getWindow().setNavigationBarColor(0xfffaf7f1);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xfffaf7f1);
         root.addView(web);
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets.consumeSystemWindowInsets();
-        });
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                // The IME overlaps the navigation bar. Apply their union once, outside WebView.
+                android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        } else {
+            // The legacy decor fits system bars and adjustResize handles the IME.
+            getWindow().getDecorView().setSystemUiVisibility(
+                android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR |
+                android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+        if (Build.VERSION.SDK_INT < 35) {
+            getWindow().setStatusBarColor(0xfffaf7f1);
+            getWindow().setNavigationBarColor(0xfffaf7f1);
+        }
         setContentView(root);
+        if (Build.VERSION.SDK_INT >= 30) {
+            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            getWindow().getInsetsController().setSystemBarsAppearance(light, light);
+        }
+        if (Build.VERSION.SDK_INT >= 33) unregisterBack = registerBack();
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -75,6 +97,7 @@ public final class MainActivity extends Activity {
 
             @Override public void onPageFinished(WebView view, String url) {
                 if (!local(Uri.parse(url))) return;
+                backPending = false;
                 calendarReady = false;
                 restoreAlarms = true;
                 WebMessagePort[] ports = view.createWebMessageChannel();
@@ -166,6 +189,17 @@ public final class MainActivity extends Activity {
                         requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 3);
                     }
                     break;
+                case "haptic":
+                    if (!web.hasWindowFocus() || !web.isShown()) break;
+                    // No override flags: respect the user's touch feedback setting.
+                    String kind = request.optString("kind");
+                    if ("select".equals(kind)) {
+                        web.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    } else if ("confirm".equals(kind)) {
+                        web.performHapticFeedback(Build.VERSION.SDK_INT >= 30
+                                ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.VIRTUAL_KEY);
+                    }
+                    break;
                 case "notifications":
                     startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
@@ -229,12 +263,29 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private Runnable registerBack() {
+        OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
+        OnBackInvokedCallback callback = this::dispatchBack;
+        // The keyboard must get the first chance to consume Back.
+        dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+        return () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+    }
+
     @Override public void onBackPressed() {
-        web.evaluateJavascript("window.dispatchEvent(new Event('aura-back',{cancelable:true}))",
-            result -> { if ("true".equals(result)) moveTaskToBack(true); });
+        dispatchBack();
+    }
+
+    private void dispatchBack() {
+        if (backPending || isDestroyed()) return;
+        backPending = true;
+        web.evaluateJavascript("window.dispatchEvent(new Event('aura-back',{cancelable:true}))", result -> {
+            backPending = false;
+            if ("true".equals(result) && !isDestroyed() && hasWindowFocus()) moveTaskToBack(true);
+        });
     }
 
     @Override protected void onDestroy() {
+        if (unregisterBack != null) unregisterBack.run();
         if (exportPort != null) exportPort.close();
         if (chooser != null) chooser.onReceiveValue(null);
         web.destroy();

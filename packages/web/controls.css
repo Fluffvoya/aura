@@ -66,7 +66,19 @@ body :is(input:not([type=checkbox]),select,textarea):focus-visible:not(.composer
 .swatches button[aria-pressed=true]::before {content:"✓"}
 @media (max-width:600px) {
   .sheet {margin:auto 0 0;width:100%;border-radius:24px 24px 0 0}
-  .sheet-body {padding:14px 16px max(20px,env(safe-area-inset-bottom))}
+  .sheet-body {padding:0 16px max(20px,env(safe-area-inset-bottom))}
+  .sheet-title {position:relative;padding-top:19px;touch-action:none;user-select:none;cursor:grab}
+  .sheet-title::before {
+    content:"";position:absolute;top:9px;left:50%;transform:translateX(-50%);
+    width:36px;height:4px;border-radius:4px;background:var(--muted);opacity:.4
+  }
+  .sheet-title button {width:48px;min-height:48px}
+  .sheet[open] {transform:translateY(var(--pull,0px))}
+  .sheet[open][data-pulled] {animation:none}
+  .sheet[open][data-dragging] {transition:none}
+  @media (prefers-reduced-motion:no-preference) {
+    .sheet[open] {transition:transform .22s cubic-bezier(.18,.8,.25,1)}
+  }
 }
 @media (prefers-reduced-motion:no-preference) {
   .sheet[open] {animation:sheet-in .24s cubic-bezier(.2,.75,.2,1)}

@@ -8,7 +8,7 @@ test('Android retries failed schedules on refresh and replays the latest state o
     Reflect.deleteProperty(globalThis,'window')
     Reflect.deleteProperty(globalThis,'location')
   })
-  const {sendReminderRequest,acceptedReminder} = await import('../../packages/web/util.ts')
+  const {sendReminderRequest,acceptedReminder,haptic} = await import('../../packages/web/util.ts')
   assert.equal(acceptedReminder,'应用内提醒已登记')
   const messages:string[] = []
   function connect() {
@@ -21,6 +21,7 @@ test('Android retries failed schedules on refresh and replays the latest state o
     return port
   }
   const sync = {action:'sync' as const,pending:{one:123},due:{}}
+  haptic('select')
   sendReminderRequest(sync)
   const port = connect()
   sendReminderRequest(sync)
@@ -36,4 +37,10 @@ test('Android retries failed schedules on refresh and replays the latest state o
   connect()
   sendReminderRequest(clear)
   assert.deepEqual(messages.slice(2),[JSON.stringify(clear),JSON.stringify(clear)])
+  haptic('select')
+  haptic('confirm')
+  connect()
+  assert.deepEqual(messages.slice(4).map(m=>JSON.parse(m)),[
+    {action:'haptic',kind:'select'},{action:'haptic',kind:'confirm'},clear
+  ])
 })

@@ -10,6 +10,9 @@ let exportPort: MessagePort | undefined
 let latestSchedule: string | undefined
 let retrySchedule = false
 export let reminderStatus = ''
+export function haptic(kind:'select'|'confirm') {
+  exportPort?.postMessage(JSON.stringify({action:'haptic',kind}))
+}
 export function sendReminderRequest(request: {action:'sync', pending:Record<string,number>, due:Record<string,boolean>} | {action:'notifications'|'exact'}) {
   const message = JSON.stringify(request)
   if (request.action === 'sync') {
