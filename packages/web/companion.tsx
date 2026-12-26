@@ -20,6 +20,22 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
     setInput(value)
     onComposing(!!value.trim())
   }
+  const composer=useRef<HTMLTextAreaElement>(null)
+  // Older Android WebViews ignore field-sizing. CSS still caps the height on short screens.
+  useLayoutEffect(()=>{
+    const field=composer.current
+    if (!field || CSS.supports('field-sizing','content')) return
+    function fit() {
+      if (!field || !field.clientWidth) return
+      const scroll=field.scrollTop
+      field.style.height='auto'
+      field.style.height=field.scrollHeight+'px'
+      field.scrollTop=scroll
+    }
+    fit()
+    window.addEventListener('resize',fit)
+    return ()=>window.removeEventListener('resize',fit)
+  },[input])
   const panel=useRef<HTMLDivElement>(null)
   useEffect(()=>{
     // Some mobile keyboards only resize the visual viewport. Leave pinch
@@ -152,7 +168,7 @@ export function Companion({data,save,notices,onComposing,act,busy,partial,stop}:
       {notice && <small className="engine" role="status">{notice}</small>}
       {!model?.enabled && <small className="engine">请在右上角「•••」的「模型服务」中连接模型。</small>}
       <div className="compose-actions">
-        <textarea rows={1} maxLength={2000} aria-label="和 Aura 说话" placeholder="说点什么…" value={input} readOnly={busy}
+        <textarea ref={composer} rows={1} maxLength={2000} aria-label="和 Aura 说话" placeholder="说点什么…" value={input} readOnly={busy}
         onChange={e=>update(e.target.value)} onKeyDown={e=>{
           if (e.key==='Enter' && !e.nativeEvent.isComposing && !e.shiftKey && !matchMedia('(pointer:coarse)').matches) {
             e.preventDefault()
