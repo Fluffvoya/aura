@@ -1,5 +1,5 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react'
-import {dayKey, clock, pad} from './util.ts'
+import {dayKey, clock, pad, haptic} from './util.ts'
 import './controls.css'
 
 type Field = HTMLInputElement | HTMLSelectElement
@@ -83,19 +83,61 @@ export function Controls() {
 
 function Sheet({request,close}:{request:Request;close:()=>void}) {
   const ref=useRef<HTMLDialogElement>(null)
+  const drag=useRef<{id:number;y:number;at:number}|undefined>(undefined)
+  const closing=useRef(false)
   const control=request instanceof HTMLElement?request:null
   const title=control?.getAttribute('aria-label') || control?.labels?.[0]?.firstChild?.textContent?.trim()
   function finish(value?:string) {
+    if (closing.current) return
+    closing.current=true
     ref.current?.close()
     close()
     if ('resolve' in request) request.resolve(value!==undefined)
-    else if (value!==undefined) apply(request,value)
+    else if (value!==undefined) {
+      if (request.value!==value) haptic('select')
+      apply(request,value)
+    }
+  }
+  function beginDrag(e:React.PointerEvent<HTMLDivElement>) {
+    if (!e.isPrimary || e.button!==0 || !matchMedia('(max-width:600px)').matches ||
+        (e.target as Element).closest('button') || closing.current) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    drag.current={id:e.pointerId,y:e.clientY,at:e.timeStamp}
+    ref.current?.setAttribute('data-pulled','')
+    ref.current?.setAttribute('data-dragging','')
+  }
+  function moveDrag(e:React.PointerEvent<HTMLDivElement>) {
+    const start=drag.current
+    if (!start || start.id!==e.pointerId) return
+    ref.current?.style.setProperty('--pull',Math.max(0,e.clientY-start.y)+'px')
+  }
+  function endDrag(e:React.PointerEvent<HTMLDivElement>) {
+    const start=drag.current, sheet=ref.current
+    if (!start || start.id!==e.pointerId || !sheet) return
+    drag.current=undefined
+    sheet.removeAttribute('data-dragging')
+    const distance=e.clientY-start.y
+    const fast=distance>42 && distance>0.65*(e.timeStamp-start.at)
+    if (e.type!=='pointerup' || (!fast && distance<Math.min(128,sheet.offsetHeight*.32))) {
+      sheet.style.removeProperty('--pull')
+      return
+    }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return finish()
+    const slide=sheet.animate([{transform:'translateY('+distance+'px)'},{transform:'translateY(100%)'}],
+      {duration:160,easing:'ease-out',fill:'forwards'})
+    sheet.inert=true
+    slide.onfinish=()=>finish()
   }
   useLayoutEffect(()=>{
     const sheet=ref.current!
+    const title=sheet.querySelector<HTMLElement>('.sheet-title')!
+    // Suppress the browser fling so it cannot swallow the next tap after dismissal.
+    const preventFling=(e:TouchEvent)=>{if (drag.current && e.cancelable) e.preventDefault()}
+    title.addEventListener('touchmove',preventFling,{passive:false})
     sheet.showModal()
     sheet.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'})
     return ()=>{
+      title.removeEventListener('touchmove',preventFling)
       sheet.close()
       if ('resolve' in request) request.resolve(false)
     }
@@ -103,7 +145,9 @@ function Sheet({request,close}:{request:Request;close:()=>void}) {
   return <dialog ref={ref} className="sheet" aria-labelledby="sheet-title"
     onCancel={e=>{e.preventDefault();finish()}} onClick={e=>{if (e.target===ref.current) finish()}}>
     <div className="sheet-body">
-      <div className="sheet-title"><h2 id="sheet-title">{control?title||'选择':'确认操作'}</h2>
+      <div className="sheet-title" onPointerDown={beginDrag} onPointerMove={moveDrag}
+        onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
+        <h2 id="sheet-title">{control?title||'选择':'确认操作'}</h2>
         <button aria-label="关闭弹窗" onClick={()=>finish()}>×</button></div>
       {'message' in request?<><p>{request.message}</p>
         <div className="sheet-actions"><button onClick={()=>finish()}>取消</button>

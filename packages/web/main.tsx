@@ -10,7 +10,7 @@ const AssistantPage = lazy(async()=>({default:(await import('./assistant.tsx')).
 const Board = lazy(async()=>({default:(await import('./board.tsx')).Board}))
 const Tools = lazy(async () => ({default:(await import('./tools.tsx')).Tools}))
 import { EventFields } from './editor.tsx'
-import { addDays, dayKey, local, android, acceptedReminder, reminderStatus, sendReminderRequest } from './util.ts'
+import { addDays, dayKey, local, android, haptic, acceptedReminder, reminderStatus, sendReminderRequest } from './util.ts'
 import { instant, expand, DAY } from '../../core/components/time.ts'
 import type { AuraBridge, Change, Editor, Draft, Management, Entry, Preview, Profile, Snapshot } from '../contracts/calendar.ts'
 const Companion=lazy(async()=>({default:(await import('./companion.tsx')).Companion}))
@@ -178,7 +178,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
   const menuOpen=settings || route!=='chat' || !!draft
   const menu=usePullMenu({open:menuOpen,disabled:busy || !!draft,
     page:settings?'settings':route==='toolbox'?'toolbox':'detail',
-    switchPage:page=>page==='settings'?go('chat',true):go('toolbox'),
+    switchPage:page=>{haptic('select'); go(page==='settings'?'chat':'toolbox',page==='settings')},
     show:()=>configure(true),hide:()=>go('chat')})
   useEffect(() => {
     function back(event: Event) {
@@ -401,6 +401,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
         await bridge.commit({operationId:p.operationId,previewId:p.previewId})
         await bridge.reconcile({allowGreeting:false})
       }
+      haptic('confirm')
       await refreshMind()
     })
   }
@@ -492,6 +493,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
       } else go('calendar')
       reset()
       if (change.action !== 'remove') select(addDays(new Date(change.draft.start), 0))
+      haptic('confirm')
       notify((change.action === 'remove' ? '已取消日程' : '已保存') + ' · 回执 #' + receipt.seq)
       setData(await bridge.read())
       await refresh()
@@ -521,7 +523,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
     <header><strong><Icon name="star"/>Aura</strong>
       {!draft && <nav aria-label="设置导航">{(Object.keys(primary) as (keyof typeof primary)[]).map(key=>
         <button key={key} aria-current={route===key || (key==='toolbox'&&utility)?'page':undefined}
-          onClick={()=>{if (route!==key) go(key,key==='chat')}}><Icon name={key}/>{primary[key]}</button>)}</nav>}
+          onClick={()=>{if (route!==key) {haptic('select'); go(key,key==='chat')}}}><Icon name={key}/>{primary[key]}</button>)}</nav>}
       {profile!=='local' && <span>旧版记录</span>}
       {!draft && <button aria-label="关闭设置" onClick={menu.close} disabled={busy}><span>×</span></button>}
     </header>
