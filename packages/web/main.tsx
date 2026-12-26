@@ -190,14 +190,34 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
         dialog.dispatchEvent(new Event('cancel',{cancelable:true}))
         return
       }
-      if (!settings && route === 'chat') return
+      if (!menuOpen) return
       event.preventDefault()
+      if (busy) return
+      if (preview) {
+        show(undefined)
+        return
+      }
+      if (draft) {
+        // Check the queued write before leaving a draft that may have changed in another window.
+        void perform(async()=>{
+          const snapshot=await bridge.read()
+          if (snapshot.recovery?.key!==draftKey.current ||
+              JSON.stringify(snapshot.recovery.change)!==JSON.stringify(draft)) {
+            warn('未能确认草稿已保存，请检查内容后重试。')
+            return
+          }
+          setData(snapshot)
+          reset()
+          notify('草稿已保留，可从工具页继续编辑。')
+        })
+        return
+      }
       if (settings || route==='toolbox') menu.close()
       else go('toolbox')
     }
     window.addEventListener('aura-back', back)
     return () => window.removeEventListener('aura-back', back)
-  }, [settings, route])
+  }, [settings, route, menuOpen, busy, preview, draft, bridge])
   useEffect(() => {
     if (!data || draft?.action !== 'edit') return
     const current = data.events.find(e => e.id === draft.id)
@@ -761,7 +781,7 @@ export function Aura({ profile, switchTo, bridge, legacy }: {
       {!!preview?.conflicts.length && <aside>⚠ 时间冲突，确认后将保留重叠安排
         {preview.conflicts.map(e => <p key={e.id+(e.occurrence ?? '')}>{e.title} · {local(e.start).replace('T',' ')} – {local(e.end).replace('T',' ')}</p>)}</aside>}
       <div className="row">
-        <button type="button" disabled={busy} onClick={() => preview ? show(undefined) : void perform(async () => { await bridge.discard(draftKey.current); reset() })}>{preview?'返回调整':'放弃'}</button>
+        <button type="button" disabled={busy} onClick={() => preview ? show(undefined) : void perform(async () => { await bridge.discard(draftKey.current); setData(await bridge.read()); reset() })}>{preview?'返回调整':'放弃'}</button>
         {draft.action === 'edit' && !preview && <button type="button" disabled={busy} onClick={() =>
           prepare({action:'remove',id:draft.id,revision:draft.revision,...(draft.key?{key:draft.key,scope:draft.scope}:{})})}>取消日程</button>}
         <button className="primary" disabled={busy}>{removing?'确认取消':preview?'确认保存':'预览'}</button>
