@@ -3,7 +3,7 @@ import { Temporal } from '@js-temporal/polyfill'
 import type { Draft, Entry, Filter, Management, Snapshot } from '../contracts/calendar.ts'
 import { agenda } from '../../core/components/calendar.ts'
 import { available, expand, holiday, lunar } from '../../core/components/time.ts'
-import { addDays, clock, date, dayKey, local } from './util.ts'
+import { addDays, clock, date, dayKey, local, acceptedReminder } from './util.ts'
 
 type Props = {
   day: Date; select: (day: Date) => void; data: Snapshot; today: boolean
@@ -40,6 +40,9 @@ function lanes(list: ReturnType<typeof agenda>) {
 }
 const blank: Filter = {text:'',from:'',to:'',calendar:''}
 export function Board({day,select,data,today,begin,create,move,manage,highlight}: Props) {
+  useEffect(()=>{
+    if (highlight) document.querySelector('.entry[aria-current]')?.scrollIntoView({block:'center'})
+  },[highlight,+day])
   const [view,set] = useState('月')
   const [filter,search] = useState(blank)
   const [panel,show] = useState('')
@@ -185,7 +188,7 @@ export function Board({day,select,data,today,begin,create,move,manage,highlight}
           {e.details?.mode === 'allDay' ? '全天' : <>{clock(start)}<small>{end === +addDays(day,1) ? '24:00' : clock(end)}</small></>}</span>
         <span style={{borderColor:color(e)}}>{e.title}<small>{e.rule && '重复 · '}{e.details?.tentative && '暂定 · '}
           {clash && '⚠ 冲突 · '}{start > e.start && '承接前日 · '}{end < e.end && '延续至次日 · '}{e.details?.place}
-          {delivery && (delivery.state === 'accepted' ? ' 模拟提醒已登记' : delivery.state === 'denied' ? ' 仅应用内可见' : ' 查看提醒')}</small></span>›
+          {delivery && (delivery.state === 'accepted' ? ' '+acceptedReminder : delivery.state === 'denied' ? ' 仅应用内可见' : ' 查看提醒')}</small></span>›
       </button>
     })}
     {events.length > 300 && (mode === '议程' || searching) && <p>显示前 300 项，请缩小查询范围。</p>}

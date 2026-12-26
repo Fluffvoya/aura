@@ -1,3 +1,4 @@
+import {ask} from './controls.tsx'
 import {useEffect,useRef,useState} from 'react'
 import type {AuraBridge} from '../contracts/calendar.ts'
 import type {ModelInput,ModelView} from '../contracts/model.ts'
@@ -35,7 +36,7 @@ export function ModelSettings({bridge,model,version,refresh}:{
   async function submit(mode:'test'|'save') {
     if (busy) return
     const remove=mode==='save' && empty && !!model
-    if (remove && !confirm('移除模型配置和密钥，停止模型对话？已有聊天会保留。')) return
+    if (remove && !await ask('移除模型配置和密钥，停止模型对话？已有聊天会保留。')) return
     const input:ModelInput={base,model:name,enabled:true,history:true,memory:true,contextual:true,
       key:reuse&&!key.trim()?undefined:key.trim()}
     wait(mode)

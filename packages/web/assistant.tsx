@@ -1,3 +1,4 @@
+import {ask} from './controls.tsx'
 import { useState } from 'react'
 import type { Action, Note, Task, TaskOptions } from '../contracts/assistant.ts'
 import type { CalendarBridge, Draft, Entry, Snapshot } from '../contracts/calendar.ts'
@@ -50,7 +51,9 @@ export function AssistantPage({data,assist,check,busy,begin,move,create,today,op
       {late.map(e=><button key={e.id+e.start} onClick={()=>begin(e)}>{stamp(e.start)} 超期，改期</button>)}
     </aside>
   }
-  if (today || tab===3) return <section>
+  const navigation = <nav aria-label="助理视图">{tabs.map((name,i)=><button key={name} aria-current={tab===i?'page':undefined}
+    onClick={()=>show(i)}>{name}</button>)}</nav>
+  const summary = (today || tab===3) && <section>
     <div className="row"><h2>{today?'今天待办':'本周简报'}</h2>
       {today && <button onClick={open}>打开助理</button>}</div>
     <p>{dayKey(monday)} 至 {day} · {pending.length} 项未完成 · {changes.length} 条变化</p>
@@ -65,7 +68,6 @@ export function AssistantPage({data,assist,check,busy,begin,move,create,today,op
       <p key={w.id}>未核实 · {w.url} · 上次成功 {stamp(w.baseline?.at)}</p>)}
     {today && a.briefs?.some(b=>!b.read) && <p>有未读周报，可在助理的“周报”中查看。</p>}
     {!today && <>
-      <button onClick={()=>show(0)}>返回收件箱</button>
       <h2>定时周报 · 全部项目</h2>
       <p>{a.digest?'下次计划 '+stamp(a.digest.next):'尚未开启'} · 使用设备当地时间，关闭后在下次打开时补一份。</p>
       <form onSubmit={e=>{
@@ -105,9 +107,10 @@ export function AssistantPage({data,assist,check,busy,begin,move,create,today,op
     </>}
   </section>
 
+  if (today) return summary
+  if (tab===3) return <div className="assistant">{navigation}{summary}</div>
   return <div className="assistant">
-    <nav aria-label="助理视图">{tabs.map((name,i)=><button key={name} aria-current={tab===i?'page':undefined}
-      onClick={()=>show(i)}>{name}</button>)}</nav>
+    {navigation}
     <label>项目筛选<select value={project} onChange={e=>choose(e.target.value)}>
       <option value="">所有项目</option>{projects.map(p=><option key={p}>{p}</option>)}</select></label>
     {tab===0 && <>
@@ -126,7 +129,7 @@ export function AssistantPage({data,assist,check,busy,begin,move,create,today,op
             if (input.files?.[0]!==file) return
             if (!text.trim() || text.length>100000 || text.includes('\0')) throw Error()
             const body=form.elements.namedItem('text') as HTMLTextAreaElement
-            if (body.value && !confirm('用所选文件覆盖尚未保存的原文？')) return
+            if (body.value && !await ask('用所选文件覆盖尚未保存的原文？')) return
             body.value=text
             const source=form.elements.namedItem('source') as HTMLInputElement
             source.value=file.name
@@ -150,8 +153,8 @@ export function AssistantPage({data,assist,check,busy,begin,move,create,today,op
           }}>
             <label>项目<input name="names" defaultValue={n.projects.join('，')}/></label>
             <button disabled={busy}>更新归档</button>
-            <button type="button" disabled={busy} onClick={()=>{
-              if (confirm('删除这份来源及其追踪记录？独立任务、日程和其他出处会保留。')) assist({type:'erase',id:n.id},()=>choose(''))
+            <button type="button" disabled={busy} onClick={async()=>{
+              if (await ask('删除这份来源及其追踪记录？独立任务、日程和其他出处会保留。')) assist({type:'erase',id:n.id},()=>choose(''))
             }}>删除来源</button>
           </form>
         </section>
@@ -179,11 +182,11 @@ export function AssistantPage({data,assist,check,busy,begin,move,create,today,op
           <p>{t.project} · 截止 {t.due||'待定'} · 已排 {plan.minutes} / {t.minutes} 分钟</p>
           {note && evidence(note)}
           <TaskDetails task={t} tasks={a.tasks} assist={assist} busy={busy}/>
-          <form key={t.due} onSubmit={e=>{
+          <form key={t.due} onSubmit={async e=>{
             e.preventDefault()
             const due=String(new FormData(e.currentTarget).get('due'))
             const late=plan.items.filter(item=>due && dayKey(new Date(item.end-1))>due)
-            if (!late.length || confirm(late.length+' 个时间块会超过新截止日。保留原安排并更新截止日？'))
+            if (!late.length || await ask(late.length+' 个时间块会超过新截止日。保留原安排并更新截止日？'))
               assist({type:'due',id:t.id,due})
           }}>
             <label>调整截止日<input type="date" name="due" defaultValue={t.due}/></label>

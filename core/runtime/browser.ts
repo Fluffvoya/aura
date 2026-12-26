@@ -9,7 +9,7 @@ import { restoreAssistant, textHash } from './assistantBackup.ts'
 import {summary,progressCorrection,localRecap} from '../components/continuity.ts'
 import { canGreet, greetingCommand, topicCommand, privateMessage } from '../components/conversation.ts'
 import { forgetRequest } from '../components/forget.ts'
-import { applyMind, appendTurn, prepareTurn, freshMind, migrateInitiative, reflect } from '../components/mind.ts'
+import { applyMind, appendTurn, prepareTurn, freshMind, greetingBlocked, migrateInitiative, reflect } from '../components/mind.ts'
 import type { ModelConfig } from './model.ts'
 import { unlock } from './vault.ts'
 import { reconcileNotifications, schedule } from './notifications.ts'
@@ -127,7 +127,7 @@ export async function connect(profile: Profile, password: string | undefined, se
           if (!p || p.attempted || version!==s.mind.version || !canGreet(s.mind,at) ||
               !config?.enabled || !config.memory || !config.contextual || signal.aborted) return
           const item=s.mind.memories.find(x=>x.id===p.source)
-          if (!item || item.closed || item.paused || item.declined || privateMessage(item.value)) return
+          if (!item || item.closed || item.paused || item.declined || privateMessage(item.value) || greetingBlocked(s.mind,item)) return
           p.attempted=true
           return {config,value:summary(s.mind,item),id:item.id,instructions:greetingInstructions(s.mind,at)}
         })

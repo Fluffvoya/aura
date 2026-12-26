@@ -1,0 +1,87 @@
+/* Use the same palette for native fields and the sheets that edit them. */
+body select,body input:is([type=date],[type=time],[type=datetime-local],[type=color]) {
+  appearance:none;cursor:pointer;padding-right:36px;
+  background-image:linear-gradient(45deg,transparent 48%,var(--brand) 49% 66%,transparent 67%),
+    linear-gradient(-45deg,transparent 48%,var(--brand) 49% 66%,transparent 67%);
+  background-position:right 19px center,right 14px center;
+  background-repeat:no-repeat;background-size:7px 8px
+}
+input::-webkit-calendar-picker-indicator,input::-webkit-inner-spin-button,
+input::-webkit-outer-spin-button,input::-webkit-search-cancel-button {appearance:none;display:none}
+input[type=color]::-webkit-color-swatch {border:0;border-radius:7px}
+input[type=color]::-webkit-color-swatch-wrapper {padding:0}
+input[type=file]::file-selector-button {
+  font:inherit;color:var(--brand);background:var(--soft);border:none;
+  padding:8px 14px;border-radius:12px;margin-right:10px
+}
+body input[type=checkbox] {
+  appearance:none;vertical-align:middle;cursor:pointer;margin:0 8px 3px 0;
+  width:21px;height:21px;border:1.5px solid #bda895;border-radius:7px;background:var(--paper)
+}
+body input[type=checkbox]:checked {background:var(--brand);border-color:var(--brand)}
+input[type=checkbox]:checked::before {
+  content:"";display:block;width:5px;height:10px;
+  border:solid white;border-width:0 2px 2px 0;transform:translate(6px,2px) rotate(45deg)
+}
+summary {list-style:none}
+summary::-webkit-details-marker {display:none}
+summary::before {
+  content:"";display:inline-block;width:7px;height:7px;
+  margin:0 12px 2px 2px;border:solid currentColor;border-width:0 2px 2px 0;rotate:-45deg
+}
+details[open]>summary::before {rotate:45deg}
+body textarea:not(.composer textarea) {border:0;border-radius:12px;padding:12px;resize:vertical;background:var(--bg);color:var(--ink);font:inherit}
+input,textarea {caret-color:var(--brand)}
+body :is(input:not([type=checkbox]),select,textarea):focus-visible:not(.composer textarea) {
+  outline:0;box-shadow:inset 0 0 0 1px var(--brand),0 0 0 3px #a4452614
+}
+.sheet {
+  padding:0;border:0;border-radius:24px;color:var(--ink);background:var(--paper);
+  width:min(440px,calc(100% - 32px));max-width:100%;max-height:90dvh;
+  box-shadow:0 20px 70px #382d2630;overscroll-behavior:contain
+}
+.sheet::backdrop {background:#382d2666}
+.sheet-body {display:flex;flex-direction:column;padding:18px 22px 22px;gap:12px}
+.sheet-title,.sheet-actions,.month-control,.time-control {display:flex;align-items:center;gap:8px}
+.sheet-title h2 {margin:0 auto 0 0;overflow-wrap:anywhere}
+.sheet-title button {font-size:1.3rem;background:var(--bg);min-height:40px;width:40px;flex:none;border-radius:50%}
+.sheet p {font-size:1rem;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 8px}
+.sheet-actions button {flex:1;min-width:0;padding:0 6px;min-height:48px}
+.sheet-actions button:not(.primary) {color:var(--brand);background:var(--bg)}
+.sheet-options {max-height:55dvh;overflow:auto;overscroll-behavior:contain;display:grid;gap:3px}
+.sheet-options button {text-align:left;padding:12px 16px;overflow-wrap:anywhere}
+.sheet-options button[aria-pressed=true] {background:var(--soft);color:var(--brand);font-weight:600}
+.sheet-options button[aria-pressed=true]::after {content:"✓";float:right}
+.month-control {justify-content:space-between;gap:0}
+.month-control button {color:var(--brand);font-size:1.3rem;padding:0 8px;min-width:34px}
+.date-grid {display:grid;grid-template-columns:repeat(7,1fr);text-align:center;gap:3px}
+.date-grid small {padding:6px 0}
+.date-grid button {min-height:40px;padding:0;border-radius:14px;font-variant-numeric:tabular-nums}
+.date-grid [aria-current] {color:var(--brand);background:var(--soft)}
+.date-grid [aria-pressed=true] {color:white;background:var(--brand)}
+.time-control {justify-content:center}
+.sheet .time-control input {width:76px;text-align:center;font-size:1.45rem;color:var(--brand);background:var(--soft);margin:0}
+.swatches {display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+.swatches button {aspect-ratio:1;min-height:0;border-radius:50%;color:white}
+.swatches button[aria-pressed=true]::before {content:"✓"}
+@media (max-width:600px) {
+  .sheet {margin:auto 0 0;width:100%;border-radius:24px 24px 0 0}
+  .sheet-body {padding:14px 16px max(20px,env(safe-area-inset-bottom))}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .sheet[open] {animation:sheet-in .24s cubic-bezier(.2,.75,.2,1)}
+  .sheet[open]::backdrop {animation:dim-in .18s ease-out}
+  summary::before,input[type=checkbox] {transition:rotate .18s,background-color .16s,border-color .16s}
+  input[type=checkbox]:checked::before {animation:pop .2s ease-out}
+}
+@keyframes sheet-in {from {opacity:0;transform:translateY(32px)}}
+@keyframes dim-in {from {opacity:0}}
+.app-notice {
+  position:fixed;z-index:30;bottom:max(28px,env(safe-area-inset-bottom));
+  left:50%;transform:translateX(-50%);padding:12px 20px;pointer-events:none;
+  width:max-content;max-width:90%;color:var(--paper);background:var(--ink);
+  border-radius:18px;box-shadow:var(--shadow);overflow-wrap:anywhere
+}
+@media (prefers-reduced-motion:no-preference) {
+  .app-notice {animation:rise .2s ease-out}
+}

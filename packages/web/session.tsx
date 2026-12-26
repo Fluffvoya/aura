@@ -5,6 +5,7 @@ import type { AuraBridge, Profile } from '../contracts/calendar.ts'
 import { connect } from '../../core/runtime/browser.ts'
 import { legacyProfiles } from '../../core/runtime/vault.ts'
 import { Presence } from './presence.tsx'
+import { Controls } from './controls.tsx'
 import { Aura } from './main.tsx'
 
 type Session={profile:Profile;bridge:AuraBridge}
@@ -50,16 +51,16 @@ export function App() {
   if (!session) return <main className="gate"><Presence/>
     {error && <p role="alert">本地记录暂时无法打开。请关闭其他 Aura 标签页后刷新。</p>}
   </main>
-  return <Aura key={session.profile} {...session} legacy={legacy} switchTo={async (profile,password)=>{
+  return <><Controls/><Aura key={session.profile} {...session} legacy={legacy} switchTo={async (profile,password)=>{
     const bridge=await connect(profile,password)
     if (document.hidden && profile!=='local') {bridge.close();return}
     session.bridge.close()
     history.replaceState(null,'',location.pathname)
     enter({profile,bridge})
-  }}/>
+  }}/></>
 }
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+if (import.meta.env.PROD && location.hostname !== 'appassets.androidplatform.net' && 'serviceWorker' in navigator) {
   void navigator.serviceWorker.register('./sw.js').catch(() => {})
 }
 createRoot(document.getElementById('root')!).render(<App/>)

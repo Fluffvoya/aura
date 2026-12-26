@@ -9,6 +9,53 @@ Aura 是以情感、记忆和持续对话为核心的本地陪伴应用。[产�
 
 [交付计划](doc/design/05-delivery.md)阶段 A 至 E 核心场景的浏览器模拟版。Node.js 24 即可运行，无需 Android 或 iOS SDK。
 
+## Android 调试安装包
+
+Android 宿主用系统 WebView 加载随 APK 打包的界面，支持系统返回键和文件选择器。最低 Android 8.0，请使用更新的系统 WebView。数据保存在应用独立的 IndexedDB 中，与浏览器隔离。模型接口需要 HTTPS 并允许来源 `https://appassets.androidplatform.net`。本地档案的非静默日程提醒会登记到 Android 系统。
+
+已有 Node.js 24、JDK 21、Android SDK Platform 35 和 Build Tools 35.0.0 时，可直接在仓库根目录运行 `npm ci` 和 `npm run build:android`。构建脚本从环境变量读取 `ANDROID_HOME` 和 `JAVA_HOME`，也可在不提交的 `packages/android/local.env` 里逐行填写。输出为 `packages/android/dist/Aura-debug.apk`，使用本机 Android 调试密钥签名。
+
+Windows 上缺少依赖时，可按需通过 Scoop 安装。已有 SDK 时给 sdkmanager 指定原 SDK 目录，避免重复下载。
+
+```powershell
+scoop bucket add java
+scoop install java/temurin21-jdk main/android-clt
+sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+```
+
+### 在电脑上调试 Android
+
+先启动模拟器，或连接已授权 USB 调试的手机。默认使用 SDK 的 platform-tools，可在 `packages/android/local.env` 中设置 `ADB_PATH` 指向模拟器自带的 adb.exe。只有一台已连接设备时运行 `npm run run:android`。使用 MuMu 时可从设备信息查看 ADB 端口，以下以 16384 为例。
+
+```powershell
+npm run run:android -- 127.0.0.1:16384
+```
+
+命令会构建、覆盖安装并启动应用。修改代码后重新运行。只调界面时也可以用 `npm run dev` 在电脑浏览器的移动设备模式下热更新预览。
+
+在电脑 Chrome 打开 `chrome://inspect/#devices`，勾选 Discover USB devices，找到 Aura 后点击 inspect。可在 Elements 调样式，在 Console 查看错误，在 Performance 录制动效。调试包允许已授权的电脑检查 WebView，请仅用于开发。
+
+### Android 菜单手势
+
+从聊天页左滑或点「•••」打开菜单。在「对话」页左滑进入「工具」，右滑退出菜单。也可以直接拖动顶部的浅黄色滑块。从「工具」页右滑回「对话」，从左边缘起手右滑可直接退出菜单。工具详情页右滑只退回工具列表。上下滑动用于滚动内容。
+
+系统返回键先关闭弹窗，再从日程预览退回编辑。编辑时按返回键会核对本地草稿，保存成功后退出，可在工具页继续编辑。若另一窗口改过草稿，当前输入会保留在屏幕上，请先核对内容。选择「放弃」会移除草稿。
+
+### Android 日程通知
+
+新建日程时选择「开始时」或提前时间，保存后允许通知。进入右上角「•••」→「本地与提醒」→「系统通知」，确认「日程提醒」渠道允许横幅、声音和振动。如果看到「允许准时提醒」，点进去允许闹钟和提醒，否则系统可能延迟投递。勿扰模式、设备省电策略和强行停止会影响通知。
+
+仅本地档案支持系统通知。通知隐藏日程标题，点击打开日历。静默日程、关闭提醒或暂停工具后不弹通知。系统按当前队列登记最多 128 条，设备重启后恢复已登记的提醒。强行停止期间无法保证通知送达。重新打开应用会重新登记尚未触发的提醒，部分登记失败时会在下次刷新重试。长期不用应用时请定期打开以补充后续重复日程。
+
+### Android 回归检查
+
+`npm run build:android` 会运行提醒队列的 Java 测试、生成调试包并验证签名。`npm test` 覆盖 WebView 消息重试和重新连接，`npm run test:browser` 覆盖草稿返回、多窗口冲突和小屏输入。系统投递需另行验证。
+
+1. 在测试档案创建数分钟后触发的非静默日程，允许通知和准时提醒。强行停止应用后，在提醒时间前重新打开，再回到桌面。
+2. 到时检查只有一条通知，通知不含日程标题。点击后核对日历日期和高亮条目。
+3. 新建未来提醒，关闭「启用日程提醒」，确认待触发闹钟已移除。重新启用后核对未来提醒，已处理的提醒不应再次弹出。
+4. 在实体机上分别复测锁屏、重启、系统省电、撤销通知权限和时区切换，记录实际延迟及设备型号。
+
 ## 阶段 E · 接入大模型
 
 1. 点右上角「•••」，展开「模型服务」。填写 URL、API Key 和模型名称。URL 可以是服务商给出的基础地址（包括版本或自定义路径），也可以是完整的 /chat/completions 地址。修改地址后请重新填写密钥。关闭设置或切到工具页会清空未保存的模型配置草稿。
@@ -126,7 +173,7 @@ npm run preview
 - `core/runtime/vault.ts` 使用 Web Crypto 生成不可导出的 AES-GCM 密钥并随密文存储在 IndexedDB。密钥由浏览器自动使用，数据写入检查版本。旧版档案仍用原口令解锁。
 - `packages/web/offline.mjs` 构建静态资源清单和带版本的 Service Worker。离线缓存只包含应用包。业务数据留在本地加密库中。
 - `core/runtime/notifications.ts` 使用 Android 128 条、iOS 64 条的模拟预算，按时间优先登记，容量不足时延后。页面每 30 秒及解锁、重新聚焦时核对队列。页面运行时可选浏览器通知，不执行后台唤醒。
-- 浏览器模拟覆盖阶段 A 至 C 的核心场景。系统分享、图片 OCR、语音转写、跨设备同步尚未接入。原生宿主、加密 SQLite、系统密钥库、真实系统通知及双端真机验收仍待移动端工作恢复后进行。
+- 浏览器模拟覆盖阶段 A 至 C 的核心场景。系统分享、图片 OCR、语音转写、跨设备同步尚未接入。加密 SQLite、系统密钥库、iOS 系统通知及双端真机验收仍待完成。
 
 ## 验证
 
