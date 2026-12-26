@@ -69,7 +69,7 @@ public final class MainActivity extends Activity {
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             getWindow().getInsetsController().setSystemBarsAppearance(light, light);
         }
-        if (Build.VERSION.SDK_INT >= 33) unregisterBack = registerBack();
+        if (Build.VERSION.SDK_INT >= 33) unregisterBack = BackApi33.register(this);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -263,12 +263,72 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private Runnable registerBack() {
-        OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
-        OnBackInvokedCallback callback = this::dispatchBack;
-        // The keyboard must get the first chance to consume Back.
-        dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
-        return () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+    // Keep platform callback types out of the activity on pre-Android 13 devices.
+    private static final class BackApi33 {
+        static Runnable register(MainActivity activity) {
+            OnBackInvokedDispatcher dispatcher = activity.getOnBackInvokedDispatcher();
+            OnBackInvokedCallback callback = Build.VERSION.SDK_INT >= 34
+                    ? BackApi34.create(activity) : activity::dispatchBack;
+            // The keyboard must get the first chance to consume Back.
+            dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            return () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+        }
+    }
+
+    private static final class BackApi34 implements android.window.OnBackAnimationCallback {
+        private final MainActivity activity;
+        private android.window.BackEvent latest;
+        private boolean active, inFlight;
+
+        static OnBackInvokedCallback create(MainActivity activity) {
+            return new BackApi34(activity);
+        }
+
+        private BackApi34(MainActivity activity) {
+            this.activity = activity;
+        }
+
+        @Override public void onBackStarted(android.window.BackEvent event) {
+            active = !activity.backPending && !activity.isDestroyed();
+            onBackProgressed(event);
+        }
+
+        @Override public void onBackProgressed(android.window.BackEvent event) {
+            if (!active) return;
+            latest = event;
+            flush();
+        }
+
+        // Bound the queue to one WebView call and the latest unsent sample.
+        private void flush() {
+            if (!active || inFlight || latest == null || activity.isDestroyed()) return;
+            float progress = Math.max(0f, Math.min(1f, latest.getProgress()));
+            String edge = latest.getSwipeEdge() == android.window.BackEvent.EDGE_RIGHT ? "right" : "left";
+            latest = null;
+            inFlight = true;
+            activity.web.evaluateJavascript("window.dispatchEvent(new CustomEvent('aura-back-progress',"
+                    + "{detail:{progress:" + progress + ",edge:'" + edge + "'}}))", ignored -> {
+                inFlight = false;
+                flush();
+            });
+        }
+
+        private void finishGesture() {
+            active = false;
+            latest = null;
+        }
+
+        @Override public void onBackCancelled() {
+            finishGesture();
+            if (!activity.isDestroyed()) {
+                activity.web.evaluateJavascript("window.dispatchEvent(new Event('aura-back-cancel'))", null);
+            }
+        }
+
+        @Override public void onBackInvoked() {
+            finishGesture();
+            activity.dispatchBack();
+        }
     }
 
     @Override public void onBackPressed() {
