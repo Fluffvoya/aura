@@ -15,6 +15,7 @@ export function usePullMenu(menu:Menu) {
   const current = useRef(menu)
   const motion = useRef<Animation | null>(null)
   const dragging = useRef(false)
+  const predicting = useRef(false)
   const [preview,setPreview] = useState<Tab>()
   useLayoutEffect(()=>{ current.current=menu })
 
@@ -45,6 +46,72 @@ export function usePullMenu(menu:Menu) {
       motion.current=null
     }
   },[menu.open])
+
+  // Predict the same destination as Back without committing navigation or changing drafts.
+  useLayoutEffect(()=>{
+    const panel=layer.current
+    if (!panel || !menu.open || menu.disabled) return
+    const detail=menu.page==='detail'
+    function reset(commit=false) {
+      if (!predicting.current || !panel) return
+      predicting.current=false
+      if (detail) {
+        if (!commit && !reduced()) {
+          // Ease the active page back from its current offset without changing scroll position.
+          const x=panel.style.getPropertyValue('--slide-x')
+          if (x) for (const child of panel.querySelectorAll('.menu-pages>:not(.peek)')) {
+            child.animate([{translate:x+' 0'},{translate:'0 0'}],{duration:155,easing:'ease-out'})
+          }
+        }
+        setPreview(undefined)
+        panel.removeAttribute('data-swiping')
+        for (const key of ['--slide-x','--neighbor-x','--peek-top']) panel.style.removeProperty(key)
+      } else if (!commit) {
+        settle(true)
+      }
+    }
+    function progress(event:Event) {
+      if (!panel || dragging.current || motion.current || reduced() ||
+          document.querySelector('dialog[open]') || !current.current.open || current.current.disabled) return
+      const frame=(event as CustomEvent<{progress:number;edge:string}>).detail
+      if (!Number.isFinite(frame?.progress)) return
+      const width=panel.clientWidth
+      const fraction=Math.max(0,Math.min(1,frame.progress))
+      if (!predicting.current) {
+        if (panel.hasAttribute('data-swiping')) return
+        predicting.current=true
+        if (detail) {
+          panel.setAttribute('data-swiping','')
+          panel.style.setProperty('--peek-top',panel.scrollTop+'px')
+          setPreview('toolbox')
+        }
+      }
+      if (detail) {
+        const direction=frame.edge==='right'?-1:1
+        panel.style.setProperty('--neighbor-x',-direction*width+'px')
+        panel.style.setProperty('--slide-x',direction*width*fraction*.38+'px')
+      } else {
+        // The menu always opens from the right. Continue from this offset on commit.
+        panel.style.transform='translateX('+width*fraction*.55+'px)'
+      }
+    }
+    const cancel=()=>reset()
+    const commit=()=>reset(!document.querySelector('dialog[open]'))
+    window.addEventListener('aura-back-progress',progress)
+    window.addEventListener('aura-back-cancel',cancel)
+    window.addEventListener('aura-back',commit,true)
+    window.addEventListener('blur',cancel)
+    return ()=>{
+      window.removeEventListener('aura-back-progress',progress)
+      window.removeEventListener('aura-back-cancel',cancel)
+      window.removeEventListener('aura-back',commit,true)
+      window.removeEventListener('blur',cancel)
+      if (predicting.current) {
+        reset(true)
+        panel.style.transform='none'
+      }
+    }
+  },[menu.open,menu.disabled,menu.page])
 
   useEffect(()=>{
     const root = shell.current!
@@ -102,7 +169,7 @@ export function usePullMenu(menu:Menu) {
     function begin(event:TouchEvent) {
       if (event.touches.length!==1) return finish(event)
       const target=event.target
-      if (frame || current.current.disabled || motion.current || !(target instanceof Element) ||
+      if (frame || predicting.current || current.current.disabled || motion.current || !(target instanceof Element) ||
           target.closest('input,textarea,select,[contenteditable],.timeline,.chat-tool,pre,[draggable=true]')) return
       const point=event.touches[0]
       const nav=target.closest('header nav')
